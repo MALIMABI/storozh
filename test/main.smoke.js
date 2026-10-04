@@ -8,7 +8,7 @@ const Module = require("module");
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "storozh-main-"));
 const HOME = path.join(tmp, "home");
-const dirs = { downloads: path.join(HOME, "Downloads"), userData: path.join(tmp, "data") };
+const dirs = { downloads: path.join(HOME, "Downloads"), userData: path.join(tmp, "data"), logs: path.join(tmp, "logs") };
 fs.mkdirSync(dirs.downloads, { recursive: true });
 fs.mkdirSync(path.join(HOME, ".Trash"), { recursive: true });
 process.env.HOME = HOME;                       // os.homedir() → наш временный дом
@@ -24,13 +24,22 @@ const fakeElectron = {
     whenReady: () => new Promise((r) => setTimeout(() => { ready = true; r(); }, 50)),
     getPath: (n) => dirs[n],
     isPackaged: false,
+    getVersion: () => "test",
     dock: { hide() {} },
     on() {}, quit() {}, setLoginItemSettings() {},
   },
   BrowserWindow: class {
-    constructor() { this.webContents = { send: (_ch, msg) => events.push(msg) }; }
+    constructor() {
+      this.handlers = {};
+      this.webContents = {
+        send: (_ch, msg) => events.push(msg),
+        on() {},
+        once: (ev, cb) => { if (ev === "did-finish-load") setTimeout(cb, 10); },
+      };
+    }
+    getBounds() { return bounds.at(-1); }
     setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {} loadFile() {}
-    once(_e, cb) { cb(); } on() {} showInactive() {}
+    once(_e, cb) { setTimeout(cb, 5); } on() {} showInactive() {}
     setBounds(b) { bounds.push(b); }
     isDestroyed() { return false; } isVisible() { return true; } isAlwaysOnTop() { return true; }
   },
@@ -211,6 +220,13 @@ async function t(name, fn) {
     assert.deepStrictEqual(bounds.at(-1), { x: Math.round((1512 - 580) / 2), y: 0, width: 580, height: 220 });
     handlers["notch:resize"](null, 0, 0);
     assert.strictEqual(bounds.at(-1).height, IDLE_H);
+  });
+
+  await t("журнал пишется: экран, показ окна, раскрытие", async () => {
+    const txt = fs.readFileSync(path.join(dirs.logs, "storozh.log"), "utf8");
+    assert.ok(txt.includes("экран"), "нет строки про экран");
+    assert.ok(txt.includes("окно показано"), "нет строки про показ окна");
+    assert.ok(txt.includes("чёлка раскрывается"), "нет строки про раскрытие");
   });
 
   fs.rmSync(tmp, { recursive: true, force: true });

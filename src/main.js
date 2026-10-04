@@ -13,6 +13,25 @@ const { Store } = require("./store");
 
 const isMac = process.platform === "darwin";
 
+/* ---------------- журнал: где окно, какой экран, какие ошибки ---------------- */
+
+let logFile = null;
+function log(...args) {
+  const line = `[${new Date().toISOString()}] ` + args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ");
+  console.log(line);
+  try {
+    if (!logFile) {
+      const dir = app.getPath("logs");
+      fs.mkdirSync(dir, { recursive: true });
+      logFile = path.join(dir, "storozh.log");
+      if (fs.existsSync(logFile) && fs.statSync(logFile).size > 2_000_000) fs.renameSync(logFile, logFile + ".old");
+    }
+    fs.appendFileSync(logFile, line + "\n");
+  } catch { /* журнал не обязателен */ }
+}
+process.on("uncaughtException", (e) => log("ОШИБКА", e && e.stack ? e.stack : String(e)));
+process.on("unhandledRejection", (e) => log("ОШИБКА (promise)", e && e.stack ? e.stack : String(e)));
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
   process.exit(0);
@@ -59,7 +78,12 @@ function place(w, h) {
   const { d } = geometry();
   current = { w: Math.round(w), h: Math.round(h) };
   const x = Math.round(d.bounds.x + (d.bounds.width - current.w) / 2);
-  notch.setBounds({ x, y: d.bounds.y, width: current.w, height: current.h });
+  const want = { x, y: d.bounds.y, width: current.w, height: current.h };
+  notch.setBounds(want);
+  const got = notch.getBounds();
+  if (got.x !== want.x || got.y !== want.y || got.width !== want.width || got.height !== want.height) {
+    log("окно встало не туда: хотел", want, "получилось", got);
+  }
 }
 
 function createNotch() {
@@ -82,20 +106,36 @@ function createNotch() {
     acceptFirstMouse: true,
     hiddenInMissionControl: true,
     enableLargerThanScreen: true,     // чтобы окно могло встать поверх строки меню, на место чёлки
-    ...(isMac ? { type: "panel" } : {}),
     title: "Сторож",
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: false, nodeIntegration: false },
   });
   notch.setAlwaysOnTop(true, "screen-saver");
   if (isMac) notch.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
-  notch.loadFile(path.join(__dirname, "..", "renderer", "notch.html"));
-  notch.once("ready-to-show", () => {
+  const { d, bar, hasNotch } = geometry();
+  log("запуск", { version: app.getVersion(), platform: process.platform, os: os.release() },
+    "экран", { bounds: d.bounds, workArea: d.workArea, scale: d.scaleFactor }, { bar, hasNotch, idle: s });
+
+  const wc = notch.webContents;
+  wc.on("console-message", (_e, level, message, line, source) => log("окно:", { level, message, line, source: path.basename(source || "") }));
+  wc.on("preload-error", (_e, p, err) => log("ОШИБКА preload", p, err && err.stack));
+  wc.on("render-process-gone", (_e, details) => log("ОШИБКА окно упало", details));
+  wc.on("did-fail-load", (_e, code, desc) => log("ОШИБКА загрузки окна", code, desc));
+
+  let shown = false;
+  const reveal = (why) => {
+    if (shown || !notch || notch.isDestroyed()) return;
+    shown = true;
     place(s.w, s.h);
     notch.showInactive();
+    log("окно показано", why, notch.getBounds(), { visible: notch.isVisible() });
     // при запуске на пару секунд показываемся, чтобы было видно, что Сторож на месте
     setTimeout(() => send({ type: "hello", first: !store.state.settings.greeted }), 900);
     if (!store.state.settings.greeted) { store.state.settings.greeted = true; store.changed(); }
-  });
+  };
+  notch.once("ready-to-show", () => reveal("ready-to-show"));
+  // запасной путь: если система не прислала «готово» — показываем сами
+  wc.once("did-finish-load", () => setTimeout(() => reveal("did-finish-load"), 1500));
+  notch.loadFile(path.join(__dirname, "..", "renderer", "notch.html"));
   notch.on("closed", () => { notch = null; });
 }
 
@@ -287,6 +327,7 @@ function updateTray() {
       label: "Запускать при входе", type: "checkbox", checked: !!st.openAtLogin,
       click: (item) => { st.openAtLogin = item.checked; store.changed(); applyLogin(); },
     },
+    { label: "Открыть журнал", click: () => { log("открыт журнал"); if (logFile) shell.showItemInFolder(logFile); } },
     { label: "Выйти из Сторожа", role: "quit" },
   ]));
 }
@@ -300,6 +341,7 @@ function applyLogin() {
 
 ipcMain.on("notch:resize", (_e, w, h) => {
   if (!notch) return;
+  if (w) log("чёлка раскрывается", { w, h });
   const idle = idleSize();
   place(w || idle.w, h || idle.h);
 });
