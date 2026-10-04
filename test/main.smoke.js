@@ -46,6 +46,7 @@ const fakeElectron = {
   Tray: class { setToolTip() {} setContextMenu(m) { this.menu = m; } },
   Menu: { buildFromTemplate: (t) => t },
   nativeImage: { createFromPath: () => ({ setTemplateImage() {} }) },
+  dialog: { showOpenDialog: async () => ({ canceled: true }), showMessageBox: async () => ({ response: 1 }) },
   ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; }, on: (ch, fn) => { handlers[ch] = fn; } },
 };
 // как в настоящем Electron: взять screen можно сразу, а вызывать — только после ready
@@ -212,7 +213,7 @@ async function t(name, fn) {
 
   await t("история и настройки сохраняются на диск", async () => {
     await sleep(500);
-    const saved = JSON.parse(fs.readFileSync(path.join(dirs.userData, "storozh-data.json"), "utf8"));
+    const saved = JSON.parse(fs.readFileSync(path.join(dirs.userData, "bin-data.json"), "utf8"));
     assert.strictEqual(saved.settings.downloads, process.env.FAKE_MAC ? "ask" : "auto");
     assert.ok(saved.history.length >= 2);
   });
@@ -224,8 +225,30 @@ async function t(name, fn) {
     assert.strictEqual(bounds.at(-1).height, IDLE_H);
   });
 
+  await t("Уборка: осмотр видит кэш, автосейвы и план разбора", async () => {
+    const cache = path.join(HOME, "Library/Application Support/Adobe/Common/Media Cache Files/x.cfa");
+    fs.mkdirSync(path.dirname(cache), { recursive: true }); fs.writeFileSync(cache, Buffer.alloc(5000));
+    const old = path.join(HOME, "Desktop", "old_clip.mp4"); fs.writeFileSync(old, "video");
+    const t0 = new Date(Date.now() - 40 * 86400000); fs.utimesSync(old, t0, t0);
+    const r = await handlers["clean:scan"]();
+    assert.ok(r.data.clean.some((c) => c.id.startsWith("cache:Premiere")), "нет кэша Premiere");
+    assert.ok(r.data.tidy.some((i) => i.name === "old_clip.mp4" && i.kind === "FOOTAGE"), "нет клипа в разборе");
+    assert.strictEqual(typeof r.running.Premiere, "boolean");
+  });
+
+  await t("Уборка: «Убрать в Корзину» и «Разложить» + «Вернуть как было»", async () => {
+    const r1 = await handlers["clean:trash"](null, ["cache:Premiere — Media Cache"]);
+    assert.ok(r1.freed >= 5000, "кэш не убран");
+    const r2 = await handlers["clean:tidy"](null, [{ src: path.join(HOME, "Desktop", "old_clip.mp4"), kind: "FOOTAGE" }]);
+    assert.strictEqual(r2.moved, 1);
+    assert.ok(!fs.existsSync(path.join(HOME, "Desktop", "old_clip.mp4")));
+    const r3 = await handlers["clean:undoBatch"](null, r2.batch);
+    assert.strictEqual(r3.back, 1);
+    assert.ok(fs.existsSync(path.join(HOME, "Desktop", "old_clip.mp4")));
+  });
+
   await t("журнал пишется: экран, показ окна, раскрытие", async () => {
-    const txt = fs.readFileSync(path.join(dirs.logs, "storozh.log"), "utf8");
+    const txt = fs.readFileSync(path.join(dirs.logs, "bin.log"), "utf8");
     assert.ok(txt.includes("экран"), "нет строки про экран");
     assert.ok(txt.includes("окно показано"), "нет строки про показ окна");
     assert.ok(txt.includes("чёлка раскрывается"), "нет строки про раскрытие");

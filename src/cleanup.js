@@ -1,0 +1,467 @@
+/*!
+ * Bin
+ * © 2026 MILAMABI. Все права защищены. Проприетарное ПО.
+ */
+// Уборка: тот же движок, что у скрипта disk_guard_scan.py, обкатанного на живых данных,
+// только на JavaScript — чтобы работало и на Mac, и на Windows без Python.
+//
+//   scan()            — что можно почистить, что разложить, какие проекты где
+//   trashPaths()      — в Корзину (через систему, с «Вернуть»)
+//   archiveProject()  — копия на другой диск без кэша и прокси, сверка, оригинал в Корзину
+
+const fs = require("fs");
+const fsp = fs.promises;
+const os = require("os");
+const path = require("path");
+const zlib = require("zlib");
+const crypto = require("crypto");
+const S = require("./sorter");
+
+const isMac = process.platform === "darwin";
+const isWin = process.platform === "win32";
+const DAY = 86400000;
+const MB = 1048576;
+
+const PROJECT_EXT = { ".prproj": "Premiere", ".aep": "After Effects", ".drp": "DaVinci" };
+const GENERIC_PARENT = new Set(["project", "projects", "проект", "проекты", "premiere", "prproj", "pr",
+  "ae", "after effects", "aftereffects", "resolve", "davinci", "edit", "монтаж"]);
+const AUTOSAVE_DIRS = new Set(["Adobe Premiere Pro Auto-Save", "Adobe After Effects Auto-Save"]);
+const CACHE_DIRS = new Set(["Adobe Premiere Pro Video Previews", "Adobe Premiere Pro Audio Previews",
+  "Media Cache", "Media Cache Files", "CacheClip"]);
+const PROXY_DIRS = new Set(["Proxies", "Proxy", "ProxyMedia", "OptimizedMedia"]);
+const CACHE_EXT = new Set([".pek", ".cfa", ".ims", ".mcdb"]);
+const SKIP_SUFFIX = [".app", ".fcpbundle", ".photoslibrary", ".bundle", ".framework", ".plugin"];
+
+function home() { return os.homedir(); }
+
+function defaultRoots() {
+  const h = home();
+  const roots = ["PROJECTS", "Movies", "Videos", "Desktop", "Documents", "Downloads"]
+    .map((d) => path.join(h, d)).filter((d) => fs.existsSync(d));
+  return roots;
+}
+
+function globalCaches() {
+  const h = home();
+  const list = isWin ? [
+    ["Premiere — Media Cache", path.join(process.env.APPDATA || "", "Adobe", "Common", "Media Cache Files"), "Premiere"],
+    ["Premiere — Media Cache (база)", path.join(process.env.APPDATA || "", "Adobe", "Common", "Media Cache"), "Premiere"],
+    ["After Effects — дисковый кэш", path.join(process.env.LOCALAPPDATA || "", "Temp", "Adobe", "After Effects", "Disk Cache"), "After Effects"],
+    ["CapCut — кэш", path.join(process.env.LOCALAPPDATA || "", "CapCut", "User Data", "Cache"), "CapCut"],
+  ] : [
+    ["Premiere — Media Cache", path.join(h, "Library/Application Support/Adobe/Common/Media Cache Files"), "Premiere"],
+    ["Premiere — Media Cache (база)", path.join(h, "Library/Application Support/Adobe/Common/Media Cache"), "Premiere"],
+    ["After Effects — дисковый кэш", path.join(h, "Library/Caches/Adobe/After Effects"), "After Effects"],
+    ["DaVinci — CacheClip", path.join(h, "Movies/CacheClip"), "DaVinci"],
+    ["CapCut — кэш", path.join(h, "Movies/CapCut/User Data/Cache"), "CapCut"],
+  ];
+  return list.filter(([, p]) => p && fs.existsSync(p));
+}
+
+function excluded() {
+  const h = home();
+  return new Set([
+    path.join(h, "Documents", "Adobe"),
+    path.join(h, "Movies", "CapCut", "User Data", "Cache"),
+    path.join(h, "Documents", "Topaz VideoAI Projects"),
+    path.join(h, "MEDIA"),
+  ]);
+}
+
+const under = (p, dir) => p === dir || p.startsWith(dir + path.sep);
+const skipDirName = (n) => n.startsWith(".") || SKIP_SUFFIX.some((s) => n.toLowerCase().endsWith(s));
+
+/* ---------- обход файлов ---------- */
+
+// Один проход по всем папкам: файлы с размером и датой. Служебное пропускаем.
+async function collect(roots, onProgress, signal) {
+  const files = [];
+  const seen = new Set();
+  const ex = excluded();
+  for (const base of roots) {
+    const stack = [base];
+    let n = 0;
+    while (stack.length) {
+      if (signal && signal.aborted) throw new Error("отменено");
+      const dir = stack.pop();
+      if (++n % 200 === 0 && onProgress) onProgress(`Смотрю ${dir.replace(home(), "~")}`);
+      let entries;
+      try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { continue; }
+      for (const e of entries) {
+        const full = path.join(dir, e.name);
+        if (e.isSymbolicLink()) continue;
+        if (e.isDirectory()) {
+          if (skipDirName(e.name) || ex.has(full) || AUTOSAVE_DIRS.has(e.name) || CACHE_DIRS.has(e.name) || PROXY_DIRS.has(e.name)) continue;
+          stack.push(full);
+        } else if (e.isFile() && !e.name.startsWith(".")) {
+          let st;
+          try { st = await fsp.stat(full); } catch { continue; }
+          const key = `${st.dev}:${st.ino}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          files.push({ path: full, size: st.size, mtime: st.mtimeMs, base });
+        }
+      }
+    }
+  }
+  return files;
+}
+
+/* ---------- проекты ---------- */
+
+function findProjects(files, roots) {
+  const cand = new Map();
+  for (const f of files) {
+    const ext = path.extname(f.path).toLowerCase();
+    if (!PROJECT_EXT[ext] || path.basename(f.path).startsWith("._")) continue;
+    let root = path.dirname(f.path);
+    if (GENERIC_PARENT.has(path.basename(root).toLowerCase()) && root !== f.base) root = path.dirname(root);
+    const c = cand.get(root) || { apps: new Set(), files: [] };
+    c.apps.add(PROJECT_EXT[ext]);
+    c.files.push(f.path);
+    cand.set(root, c);
+  }
+  // корень сканирования и папка с 2+ отдельными проектами — контейнер, не проект
+  const bases = new Set(roots);
+  const keys = [...cand.keys()];
+  for (const [p, c] of cand) {
+    const subs = new Set(keys.filter((q) => q.startsWith(p + path.sep)).map((q) => path.relative(p, q).split(path.sep)[0]));
+    c.loose = bases.has(p) || subs.size >= 2;
+  }
+  const merged = new Map();
+  for (const p of keys.sort((a, b) => a.length - b.length)) {
+    const parent = [...merged.keys()].find((m) => !merged.get(m).loose && p.startsWith(m + path.sep));
+    if (parent) {
+      const m = merged.get(parent);
+      cand.get(p).apps.forEach((a) => m.apps.add(a));
+      m.files.push(...cand.get(p).files);
+    } else merged.set(p, cand.get(p));
+  }
+  return merged;
+}
+
+async function analyzeProject(root, loose, opts) {
+  const res = { path: root, name: path.basename(root), live: 0, cache: 0, proxies: 0, latest: 0, latestFile: null,
+    cachePaths: [], proxyPaths: [], autosaves: [] };
+  const now = Date.now();
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries;
+    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isSymbolicLink()) continue;
+      if (e.isDirectory()) {
+        if (AUTOSAVE_DIRS.has(e.name)) res.autosaves.push(...(await listFiles(full)));
+        else if (CACHE_DIRS.has(e.name)) { res.cache += await S.sizeOf(full); res.cachePaths.push(full); }
+        else if (PROXY_DIRS.has(e.name)) { res.proxies += await S.sizeOf(full); res.proxyPaths.push(full); }
+        else if (!loose && !skipDirName(e.name)) stack.push(full);
+        continue;
+      }
+      if (!e.isFile() || e.name === ".DS_Store" || e.name.startsWith("._")) continue;
+      let st;
+      try { st = await fsp.stat(full); } catch { continue; }
+      const ext = path.extname(e.name).toLowerCase();
+      if (CACHE_EXT.has(ext)) { res.cache += st.size; res.cachePaths.push(full); continue; }
+      if (loose && !PROJECT_EXT[ext]) continue;
+      res.live += st.size;
+      if (st.mtimeMs > now + DAY) continue;                 // дата из будущего — сбитые часы камеры
+      if (st.mtimeMs > res.latest) { res.latest = st.mtimeMs; res.latestFile = path.relative(root, full); }
+    }
+  }
+  res.autosaves.sort((a, b) => b.mtime - a.mtime);
+  res.oldAutosaves = res.autosaves.filter((a, i) => i >= opts.keepAutosaves && a.mtime < now - opts.autosaveDays * DAY);
+  res.age = res.latest ? Math.floor((now - res.latest) / DAY) : 9999;
+  res.status = res.age >= opts.archiveDays ? "archive" : res.age >= opts.activeDays ? "cooling" : "active";
+  res.total = res.live + res.cache + res.proxies + res.autosaves.reduce((s, a) => s + a.size, 0);
+  return res;
+}
+
+async function listFiles(dir) {
+  const out = [];
+  const stack = [dir];
+  while (stack.length) {
+    const d = stack.pop();
+    let entries;
+    try { entries = await fsp.readdir(d, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) stack.push(full);
+      else if (e.isFile() && !e.name.startsWith(".")) {
+        try { const st = await fsp.stat(full); out.push({ path: full, size: st.size, mtime: st.mtimeMs }); } catch { /* ок */ }
+      }
+    }
+  }
+  return out;
+}
+
+/* ---------- какие файлы используются в проектах ---------- */
+
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// абсолютные пути к файлам: /Users/…, /Volumes/…, C:\…, плюс домашняя папка, где бы она ни была
+function pathRe() {
+  return new RegExp(`((?:\\/(?:Users|Volumes)\\/|[A-Za-z]:\\\\|${escRe(home() + path.sep)})[^<>"\\x00\\r\\n]+?\\.[A-Za-z0-9]{2,5})(?=[<"\\x00\\r\\n]|$)`, "g");
+}
+const unescapeXml = (s) => s.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'" }[e]));
+
+async function projectRefs(projectFiles) {
+  const paths = new Map();
+  const names = new Map();
+  for (const pf of projectFiles) {
+    let data;
+    try {
+      data = await fsp.readFile(pf);
+      if (pf.toLowerCase().endsWith(".prproj") && data[0] === 0x1f && data[1] === 0x8b) data = zlib.gunzipSync(data);
+    } catch { continue; }
+    const text = data.toString("utf8");
+    for (const m of text.matchAll(pathRe())) {
+      const ref = unescapeXml(m[1]);
+      if (!paths.has(ref)) paths.set(ref, new Set());
+      paths.get(ref).add(pf);
+      const nm = path.basename(ref).toLowerCase();
+      if (!names.has(nm)) names.set(nm, new Set());
+      names.get(nm).add(pf);
+    }
+  }
+  return { paths, names };
+}
+
+/* ---------- дубликаты ---------- */
+
+async function quickHash(file, size) {
+  const h = crypto.createHash("sha1").update(String(size));
+  let fh;
+  try {
+    fh = await fsp.open(file, "r");
+    const buf = Buffer.alloc(MB);
+    for (const off of [0, Math.max(0, Math.floor(size / 2) - MB / 2), Math.max(0, size - MB)]) {
+      const { bytesRead } = await fh.read(buf, 0, MB, off);
+      h.update(buf.subarray(0, bytesRead));
+    }
+    return h.digest("hex");
+  } catch { return null; } finally { if (fh) await fh.close(); }
+}
+
+// Полная побайтовая сверка — перед тем как отправить копию в Корзину
+async function sameContent(a, b) {
+  const [sa, sb] = await Promise.all([fsp.stat(a), fsp.stat(b)]);
+  if (sa.size !== sb.size) return false;
+  const [fa, fb] = await Promise.all([fsp.open(a, "r"), fsp.open(b, "r")]);
+  try {
+    const ba = Buffer.alloc(4 * MB), bb = Buffer.alloc(4 * MB);
+    for (let pos = 0; pos < sa.size;) {
+      const [ra, rb] = await Promise.all([fa.read(ba, 0, ba.length, pos), fb.read(bb, 0, bb.length, pos)]);
+      if (ra.bytesRead !== rb.bytesRead || !ba.subarray(0, ra.bytesRead).equals(bb.subarray(0, rb.bytesRead))) return false;
+      if (!ra.bytesRead) break;
+      pos += ra.bytesRead;
+    }
+    return true;
+  } finally { await fa.close(); await fb.close(); }
+}
+
+async function findDuplicates(files, minSize, onProgress) {
+  const bySize = new Map();
+  for (const f of files) if (f.size >= minSize) (bySize.get(f.size) || bySize.set(f.size, []).get(f.size)).push(f.path);
+  const groups = [];
+  const cand = [...bySize].filter(([, ps]) => ps.length > 1);
+  let i = 0;
+  for (const [size, ps] of cand) {
+    if (onProgress && ++i % 20 === 0) onProgress(`Сравниваю похожие файлы ${i}/${cand.length}`);
+    const byHash = new Map();
+    for (const p of ps) {
+      const h = await quickHash(p, size);
+      if (h) (byHash.get(h) || byHash.set(h, []).get(h)).push(p);
+    }
+    for (const g of byHash.values()) if (g.length > 1) groups.push({ size, paths: g });
+  }
+  return groups.sort((a, b) => b.size * (b.paths.length - 1) - a.size * (a.paths.length - 1));
+}
+
+/* ---------- полный осмотр ---------- */
+
+const DEFAULTS = { activeDays: 30, archiveDays: 90, keepAutosaves: 5, autosaveDays: 14, minDupMB: 5 };
+
+async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, mediaRoot } = {}, o = {}) {
+  const opts = { ...DEFAULTS, ...o };
+  const now = Date.now();
+  onProgress("Собираю список файлов…");
+  const files = await collect(roots, onProgress, signal);
+
+  onProgress("Ищу проекты…");
+  const found = findProjects(files, roots);
+  const projects = [];
+  for (const [root, meta] of found) {
+    const p = await analyzeProject(root, meta.loose, opts);
+    p.apps = [...meta.apps];
+    p.loose = meta.loose;
+    p.projectFiles = meta.files;
+    if (p.loose) p.name = `Файлы проектов прямо в «${path.basename(root)}»`;
+    projects.push(p);
+  }
+
+  onProgress("Читаю, какие файлы используются в проектах…");
+  const refs = await projectRefs(projects.flatMap((p) => p.projectFiles));
+  const used = (p) => refs.paths.has(p) || refs.names.has(path.basename(p).toLowerCase());
+
+  // кэши программ
+  const caches = [];
+  for (const [label, dir, app] of globalCaches()) {
+    let inner = [];
+    try { inner = (await fsp.readdir(dir)).filter((n) => n !== ".DS_Store").map((n) => path.join(dir, n)); } catch { /* ок */ }
+    const size = await sumSizes(inner);
+    if (size) caches.push({ id: "cache:" + label, label, app, paths: inner, size });
+  }
+  const projCache = projects.flatMap((p) => p.cachePaths);
+  const projCacheSize = projects.reduce((s, p) => s + p.cache, 0);
+  if (projCacheSize) caches.push({ id: "cache:projects", label: "Кэш превью в проектах", app: "Premiere", paths: projCache, size: projCacheSize });
+
+  // автосейвы: в проектах и общие в Документах
+  const autos = projects.flatMap((p) => p.oldAutosaves);
+  const docsAdobe = path.join(home(), "Documents", "Adobe");
+  if (fs.existsSync(docsAdobe)) {
+    const all = (await listFiles(docsAdobe)).filter((f) => /Auto-Save/.test(f.path)).sort((a, b) => b.mtime - a.mtime);
+    autos.push(...all.filter((a, i) => i >= opts.keepAutosaves && a.mtime < now - opts.autosaveDays * DAY));
+  }
+  const autosaves = { id: "autosaves", label: "Старые автосейвы", app: "Premiere",
+    paths: autos.map((a) => a.path), size: autos.reduce((s, a) => s + a.size, 0), count: autos.length };
+
+  // архивы, которые уже распакованы рядом
+  const dl = path.join(home(), "Downloads");
+  const unpacked = files.filter((f) => path.dirname(f.path) === dl && [".zip", ".rar", ".7z"].includes(path.extname(f.path).toLowerCase())
+    && f.mtime < now - 7 * DAY && fs.existsSync(f.path.replace(/\.(zip|rar|7z)$/i, "")));
+  const archives = { id: "unpacked", label: "Архивы, которые уже распакованы", paths: unpacked.map((f) => f.path),
+    size: unpacked.reduce((s, f) => s + f.size, 0), count: unpacked.length };
+
+  // дубликаты: оставляем копию, которая используется в проекте или лежит удачнее
+  onProgress("Ищу дубликаты…");
+  const projectRoots = projects.filter((p) => !p.loose).map((p) => p.path);
+  const media = mediaRoot || path.join(home(), "MEDIA");
+  const score = (p) => projectRoots.some((r) => under(p, r)) ? 1 : under(p, media) ? 2 : under(p, dl) ? 5 : 3;
+  const dupGroups = [];
+  for (const g of await findDuplicates(files, opts.minDupMB * MB, onProgress)) {
+    const refd = g.paths.filter((p) => refs.paths.has(p));
+    let keep;
+    if (refd.length >= 2) continue;                    // разные проекты ссылаются на разные копии — решает человек
+    if (refd.length === 1) keep = refd[0];
+    else if (g.paths.some(used)) continue;             // ссылка только по имени — непонятно на какую копию
+    else keep = [...g.paths].sort((a, b) => score(a) - score(b) || path.basename(a).length - path.basename(b).length || a.localeCompare(b))[0];
+    const extra = g.paths.filter((p) => p !== keep && !refs.paths.has(p));
+    if (extra.length) dupGroups.push({ size: g.size, keep, extra });
+  }
+  const dups = { id: "dups", label: "Дубликаты", groups: dupGroups, paths: dupGroups.flatMap((g) => g.extra),
+    size: dupGroups.reduce((s, g) => s + g.size * g.extra.length, 0), count: dupGroups.length };
+
+  // разбор Рабочего стола и Загрузок
+  onProgress("Составляю план разбора…");
+  const tidy = await planTidy(refs, mediaRoot);
+
+  const list = projects.filter((p) => !p.loose).sort((a, b) => b.total - a.total).map((p) => ({
+    path: p.path, name: p.name, apps: p.apps, status: p.status, age: p.age, latest: p.latest, latestFile: p.latestFile,
+    total: p.total, cache: p.cache, proxies: p.proxies, projectFiles: p.projectFiles,
+    usesAE: p.apps.includes("After Effects"),
+  }));
+
+  return { at: now, clean: [...caches, autosaves, archives, dups].filter((c) => c.size > 0), tidy, projects: list,
+    refs: { paths: [...refs.paths.keys()] } };
+}
+
+async function sumSizes(paths) {
+  let s = 0;
+  for (const p of paths) { try { s += await S.sizeOf(p); } catch { /* ок */ } }
+  return s;
+}
+
+/* ---------- план разбора ---------- */
+
+async function planTidy(refs, mediaRoot) {
+  const h = home();
+  const roots = { ...S.defaultRoots(), ...(mediaRoot ? { media: mediaRoot } : {}) };
+  const items = [];
+  const now = Date.now();
+  const refList = [...refs.paths.keys()];
+  for (const base of [path.join(h, "Desktop"), path.join(h, "Downloads")]) {
+    let names;
+    try { names = await fsp.readdir(base); } catch { continue; }
+    for (const name of names) {
+      if (S.isHidden(name) || S.isPartial(name)) continue;
+      const src = path.join(base, name);
+      let st;
+      try { st = await fsp.lstat(src); } catch { continue; }
+      if (st.isSymbolicLink() || (st.isFile() && now - st.mtimeMs < 10 * 60000)) continue;   // файл мог ещё качаться
+      const usedInside = refs.paths.has(src) || (st.isDirectory() && refList.some((r) => under(r, src)));
+      let plan;
+      try { plan = await S.plan(src, roots); } catch { continue; }
+      if (plan.kind === "PROJECT") {
+        items.push({ src, name, kind: "PROJECT", size: await S.sizeOf(src), skip: "проект — его место в разделе «Проекты»" });
+        continue;
+      }
+      items.push({
+        src, name, kind: plan.kind, dest: plan.dest, isDir: plan.isDir, choices: plan.ask, size: await S.sizeOf(src),
+        skip: usedInside ? "используется в проекте — перенос сломает ссылки" : plan.kind === "EMPTY" ? null : null,
+        empty: plan.kind === "EMPTY",
+      });
+    }
+  }
+  return items;
+}
+
+/* ---------- архив проекта ---------- */
+
+// Копирует проект без кэша, прокси и автосейвов, сверяет каждый файл, пишет _АРХИВ.txt
+async function archiveProject(root, destRoot, onProgress = () => {}) {
+  const items = [];
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop();
+    for (const e of await fsp.readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isSymbolicLink()) continue;
+      if (e.isDirectory()) {
+        if (!CACHE_DIRS.has(e.name) && !PROXY_DIRS.has(e.name) && !AUTOSAVE_DIRS.has(e.name)) stack.push(full);
+      } else if (e.isFile() && e.name !== ".DS_Store" && !e.name.startsWith("._") && !CACHE_EXT.has(path.extname(e.name).toLowerCase())) {
+        items.push(full);
+      }
+    }
+  }
+  let total = 0;
+  for (const f of items) total += (await fsp.stat(f)).size;
+  await fsp.mkdir(destRoot, { recursive: true });
+  const free = await freeSpace(destRoot);
+  if (free != null && total * 1.02 > free) throw new Error(`не хватает места: нужно ${human(total)}, свободно ${human(free)}`);
+  const dest = await S.unique(path.join(destRoot, path.basename(root)));
+  let done = 0;
+  for (const f of items) {
+    const rel = path.relative(root, f);
+    const target = path.join(dest, rel);
+    await fsp.mkdir(path.dirname(target), { recursive: true });
+    await fsp.copyFile(f, target);
+    const [a, b] = await Promise.all([fsp.stat(f), fsp.stat(target)]);
+    if (a.size !== b.size || (await quickHash(f, a.size)) !== (await quickHash(target, b.size))) {
+      throw new Error(`копия ${rel} не совпала с оригиналом — оригинал не тронут`);
+    }
+    await fsp.utimes(target, a.atime, a.mtime);
+    done += a.size;
+    onProgress(`Копирую ${Math.round((done / Math.max(total, 1)) * 100)}% — ${rel}`);
+  }
+  await fsp.writeFile(path.join(dest, "_АРХИВ.txt"),
+    `Проект «${path.basename(root)}»\nОткуда: ${root}\nКогда: ${new Date().toLocaleString("ru-RU")}\n` +
+    `Файлов: ${items.length}, ${human(total)}\nКэш, прокси и автосейвы не копировались — монтажка пересоберёт их сама.\n`);
+  return { dest, total, files: items.length };
+}
+
+async function freeSpace(dir) {
+  try { const s = await fsp.statfs(dir); return s.bavail * s.bsize; } catch { return null; }
+}
+
+function human(n) {
+  const u = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return `${i < 2 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
+}
+
+module.exports = {
+  scan, collect, findProjects, analyzeProject, projectRefs, findDuplicates, sameContent, planTidy,
+  archiveProject, globalCaches, defaultRoots, human, DEFAULTS, PROJECT_EXT,
+};

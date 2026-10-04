@@ -1,15 +1,17 @@
 /*!
- * Сторож
+ * Bin
  * © 2026 MILAMABI. Все права защищены. Проприетарное ПО.
  */
 // Главный процесс: окно-зона над чёлкой, трей, слежка за Загрузками, история и отмена.
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, shell } = require("electron");
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, shell, dialog } = require("electron");
+const { execFile } = require("child_process");
 const fs = require("fs");
 const fsp = fs.promises;
 const os = require("os");
 const path = require("path");
 const S = require("./sorter");
 const { Store } = require("./store");
+const C = require("./cleanup");
 
 const isMac = process.platform === "darwin";
 
@@ -23,7 +25,7 @@ function log(...args) {
     if (!logFile) {
       const dir = app.getPath("logs");
       fs.mkdirSync(dir, { recursive: true });
-      logFile = path.join(dir, "storozh.log");
+      logFile = path.join(dir, "bin.log");
       if (fs.existsSync(logFile) && fs.statSync(logFile).size > 2_000_000) fs.renameSync(logFile, logFile + ".old");
     }
     fs.appendFileSync(logFile, line + "\n");
@@ -106,7 +108,7 @@ function createNotch() {
     acceptFirstMouse: true,
     hiddenInMissionControl: true,
     enableLargerThanScreen: true,     // чтобы окно могло встать поверх строки меню, на место чёлки
-    title: "Сторож",
+    title: "Bin",
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: false, nodeIntegration: false },
   });
   notch.setAlwaysOnTop(true, "screen-saver");
@@ -128,7 +130,7 @@ function createNotch() {
     place(s.w, s.h);
     notch.showInactive();
     log("окно показано", why, notch.getBounds(), { visible: notch.isVisible() });
-    // при запуске на пару секунд показываемся, чтобы было видно, что Сторож на месте
+    // при запуске на пару секунд показываемся, чтобы было видно, что Bin на месте
     setTimeout(() => send({ type: "hello", first: !store.state.settings.greeted }), 900);
     if (!store.state.settings.greeted) { store.state.settings.greeted = true; store.changed(); }
   };
@@ -294,6 +296,204 @@ function setMode(mode) {
   send({ type: "mode", mode });
 }
 
+
+/* ---------------- окно «Уборка» ---------------- */
+
+let cleanWin = null;
+let lastScan = null;              // результат последнего осмотра — по нему выполняем действия
+let scanning = null;
+
+// Открыты ли сейчас программы, чьи кэши мы чистим
+const APP_PROC = isMac ? {
+  "Premiere": /\/Adobe Premiere Pro[^/]*\.app\/Contents\/MacOS\//,
+  "After Effects": /\/Adobe After Effects[^/]*\.app\/Contents\/MacOS\//,
+  "DaVinci": /\/DaVinci Resolve[^/]*\.app\/Contents\/MacOS\//,
+  "CapCut": /\/CapCut[^/]*\.app\/Contents\/MacOS\//,
+} : { "Premiere": /Adobe Premiere Pro\.exe/i, "After Effects": /AfterFX\.exe/i, "DaVinci": /Resolve\.exe/i, "CapCut": /CapCut\.exe/i };
+
+function runningApps() {
+  return new Promise((resolve) => {
+    const [cmd, args] = process.platform === "win32" ? ["tasklist", ["/fo", "csv", "/nh"]] : ["ps", ["-axo", "command"]];
+    execFile(cmd, args, { maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (err, out) => {
+      const res = {};
+      for (const [app, re] of Object.entries(APP_PROC)) res[app] = !err && re.test(String(out));
+      resolve(res);
+    });
+  });
+}
+
+function openCleanup(view) {
+  if (cleanWin && !cleanWin.isDestroyed()) {
+    if (view) cleanWin.webContents.executeJavaScript(`document.querySelector('[data-view="${view}"]')?.click()`).catch(() => {});
+    cleanWin.show();
+    cleanWin.focus();
+    return;
+  }
+  const vib = isMac;
+  cleanWin = new BrowserWindow({
+    width: 960, height: 700, minWidth: 720, minHeight: 520, show: false, title: "Bin — Уборка",
+    ...(isMac
+      ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 }, vibrancy: "sidebar", visualEffectState: "followWindow", backgroundColor: "#00000000" }
+      : { backgroundColor: "#1c1c1e" }),
+    webPreferences: { preload: path.join(__dirname, "cleanup-preload.js"), contextIsolation: true, sandbox: false, nodeIntegration: false },
+  });
+  cleanWin.pendingView = view || null;
+  const wc = cleanWin.webContents;
+  wc.on("console-message", (_e, level, message, line, source) => { if (level >= 2) log("уборка:", { level, message, line, source: path.basename(source || "") }); });
+  wc.on("render-process-gone", (_e, d) => log("ОШИБКА окно уборки упало", d));
+  cleanWin.loadFile(path.join(__dirname, "..", "renderer", "cleanup.html"));
+  cleanWin.once("ready-to-show", () => {
+    if (isMac && app.dock) app.dock.show();          // пока открыто окно — с иконкой в Доке, как обычная программа
+    cleanWin.show();
+  });
+  cleanWin.on("closed", () => {
+    cleanWin = null;
+    if (isMac && app.dock) app.dock.hide();
+  });
+}
+
+function progress(text) {
+  if (cleanWin && !cleanWin.isDestroyed()) cleanWin.webContents.send("clean:progress", text);
+}
+
+ipcMain.handle("clean:info", () => {
+  const v = cleanWin && cleanWin.pendingView;
+  if (cleanWin) cleanWin.pendingView = null;
+  return { platform: process.platform, vibrancy: isMac, home: os.homedir(), view: v };
+});
+
+ipcMain.handle("clean:scan", async () => {
+  if (!scanning) {
+    scanning = (async () => {
+      const r = roots();
+      const t0 = Date.now();
+      const data = await C.scan({ onProgress: progress, mediaRoot: r.media });
+      log("осмотр", { ms: Date.now() - t0, clean: data.clean.map((c) => [c.id, c.size]), tidy: data.tidy.length, projects: data.projects.length });
+      lastScan = data;
+      store.state.settings.lastScan = { at: data.at, size: data.clean.reduce((s, c) => s + c.size, 0) };
+      store.changed();
+      return data;
+    })().finally(() => { scanning = null; });
+  }
+  const data = await scanning;
+  return { data, running: await runningApps(), home: os.homedir() };
+});
+
+ipcMain.handle("clean:trash", async (_e, ids) => {
+  if (!lastScan) return { error: "сначала нужен осмотр" };
+  const running = await runningApps();
+  let freed = 0, skipped = 0;
+  try {
+    for (const id of ids) {
+      const c = lastScan.clean.find((x) => x.id === id);
+      if (!c || (c.app && running[c.app])) continue;
+      if (c.id === "dups") {
+        for (const g of c.groups) {
+          if (!fs.existsSync(g.keep)) { skipped += g.extra.length; continue; }
+          for (const x of g.extra) {
+            progress(`Сверяю ${path.basename(x)}…`);
+            if (fs.existsSync(x) && await C.sameContent(g.keep, x)) { await shell.trashItem(x); freed += g.size; }
+            else skipped++;
+          }
+        }
+        continue;
+      }
+      let i = 0;
+      for (const p of c.paths) {
+        if (++i % 25 === 0) progress(`${c.label}: ${i}/${c.paths.length}`);
+        if (!fs.existsSync(p)) continue;
+        const size = await S.sizeOf(p).catch(() => 0);
+        await shell.trashItem(p);
+        freed += size;
+      }
+    }
+  } catch (e) {
+    log("ОШИБКА чистки", e.stack);
+    return { freed, skipped, error: e.message };
+  }
+  log("чистка", { ids, freed, skipped });
+  return { freed, skipped };
+});
+
+ipcMain.handle("clean:tidy", async (_e, list) => {
+  if (!lastScan) return { error: "сначала нужен осмотр" };
+  const batch = newId();
+  let moved = 0, failed = 0;
+  for (const { src, kind } of list) {
+    const item = lastScan.tidy.find((i) => i.src === src);
+    if (!item || item.skip || !fs.existsSync(src)) { failed++; continue; }
+    try {
+      progress(`Раскладываю ${item.name}…`);
+      if (item.empty) { await shell.trashItem(src); moved++; continue; }
+      const plan = await S.plan(src, roots(), kind !== item.kind ? kind : null);
+      const dest = await S.move(src, plan.dest);
+      store.addHistory({ id: newId(), batch, from: src, dest, kind: plan.kind, at: Date.now() });
+      moved++;
+    } catch (e) {
+      log("ОШИБКА разбора", src, e.message);
+      failed++;
+    }
+  }
+  updateTray();
+  log("разбор", { moved, failed });
+  return { batch, moved, failed };
+});
+
+ipcMain.handle("clean:undoBatch", async (_e, batch) => {
+  const h = store.state.history;
+  let back = 0;
+  for (const e of h.filter((x) => x.batch === batch)) {
+    try {
+      if (!fs.existsSync(e.dest)) continue;
+      await S.move(e.dest, fs.existsSync(e.from) ? await S.unique(e.from) : e.from);
+      h.splice(h.indexOf(e), 1);
+      back++;
+    } catch (err) { log("ОШИБКА отмены", err.message); }
+  }
+  store.changed();
+  updateTray();
+  return { back };
+});
+
+ipcMain.handle("clean:archive", async (_e, root) => {
+  const pick = await dialog.showOpenDialog(cleanWin, {
+    title: "Куда сложить архив?", buttonLabel: "Архивировать сюда",
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (pick.canceled || !pick.filePaths[0]) return { cancelled: true };
+  const destRoot = pick.filePaths[0];
+  if (S.sameDisk && S.sameDisk(root, destRoot)) {
+    const ok = await dialog.showMessageBox(cleanWin, {
+      type: "warning", buttons: ["Всё равно архивировать", "Отмена"], defaultId: 1, cancelId: 1,
+      message: "Это тот же диск", detail: "Архив на тот же диск место не освободит. Лучше выбрать внешний диск.",
+    });
+    if (ok.response !== 0) return { cancelled: true };
+  }
+  try {
+    const r = await C.archiveProject(root, path.join(destRoot, "Архив проектов"), progress);
+    await shell.trashItem(root);
+    log("архив", { root, dest: r.dest, total: r.total });
+    return r;
+  } catch (e) {
+    log("ОШИБКА архива", root, e.message);
+    return { error: e.message };
+  }
+});
+
+/* ---------------- напоминание раз в неделю ---------------- */
+
+async function maybeRemind() {
+  const st = store.state.settings;
+  const now = Date.now();
+  if (st.lastRemind && now - st.lastRemind < 7 * 86400000) return;
+  // быстро: только кэши программ, без полного осмотра
+  let size = 0;
+  for (const [, dir] of C.globalCaches()) size += await S.sizeOf(dir).catch(() => 0);
+  st.lastRemind = now;
+  store.changed();
+  if (size > 2 * 1024 ** 3) send({ type: "remind", text: `Кэш занимает ${C.human(size)}`, size });
+}
+
 /* ---------------- трей ---------------- */
 
 function createTray() {
@@ -305,7 +505,7 @@ function createTray() {
     img = nativeImage.createFromPath(asset("tray.png"));
   }
   tray = new Tray(img);
-  tray.setToolTip("Сторож");
+  tray.setToolTip("Bin");
   updateTray();
 }
 
@@ -318,6 +518,7 @@ function updateTray() {
     click: () => shell.showItemInFolder(e.dest),
   }));
   tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Уборка…", click: () => openCleanup() },
     { label: "Показать чёлку", click: () => send({ type: "peek" }) },
     { type: "separator" },
     { label: "Новые файлы в Загрузках", enabled: false },
@@ -335,7 +536,7 @@ function updateTray() {
       click: (item) => { st.openAtLogin = item.checked; store.changed(); applyLogin(); },
     },
     { label: "Открыть журнал", click: () => { log("открыт журнал"); if (logFile) shell.showItemInFolder(logFile); } },
-    { label: "Выйти из Сторожа", role: "quit" },
+    { label: "Выйти из Bin", role: "quit" },
   ]));
 }
 
@@ -371,6 +572,7 @@ ipcMain.handle("decide", (_e, id, choice) => decide(id, choice));
 ipcMain.handle("undo", (_e, id) => undo(id));
 ipcMain.handle("reveal", (_e, p) => shell.showItemInFolder(p));
 ipcMain.handle("mode:set", (_e, mode) => setMode(mode));
+ipcMain.handle("cleanup:open", (_e, view) => openCleanup(view));
 
 /* ---------------- запуск ---------------- */
 
@@ -385,6 +587,8 @@ app.whenReady().then(() => {
   screen.on("display-added", () => notch && place(idleSize().w, idleSize().h));
   screen.on("display-removed", () => notch && place(idleSize().w, idleSize().h));
   setInterval(keepAlive, 5000);
+  setTimeout(() => maybeRemind().catch((e) => log("ОШИБКА напоминания", e.message)), 60000);
+  setInterval(() => maybeRemind().catch(() => {}), 6 * 3600000);
 });
 
 app.on("second-instance", () => keepAlive());

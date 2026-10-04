@@ -1,5 +1,5 @@
 /*!
- * Сторож
+ * Bin
  * © 2026 MILAMABI. Все права защищены. Проприетарное ПО.
  */
 // Настройки и история в одном JSON-файле в папке данных приложения.
@@ -17,7 +17,7 @@ const DEFAULTS = {
 
 class Store {
   constructor(dir) {
-    this.file = path.join(dir, "storozh-data.json");
+    this.file = path.join(dir, "bin-data.json");
     this.state = JSON.parse(JSON.stringify(DEFAULTS));
     try {
       const saved = JSON.parse(fs.readFileSync(this.file, "utf8"));

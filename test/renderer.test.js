@@ -6,17 +6,19 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 
-const file = path.join(__dirname, "..", "renderer", "notch.js");
-const code = fs.readFileSync(file, "utf8");
-const ctx = vm.createContext({});
-// как делает contextBridge: свойство на самом глобальном объекте окна, неизменяемое
-vm.runInContext(`Object.defineProperty(globalThis, "api", { value: {}, writable: false, configurable: false });
-  globalThis.window = globalThis;`, ctx);
-try {
-  new vm.Script(code, { filename: "notch.js" }).runInContext(ctx);
-} catch (e) {
-  // ReferenceError про document — нормально: DOM тут нет. Важно, что не SyntaxError.
-  assert.ok(!(e instanceof vm.runInContext("SyntaxError", ctx)) && e.name !== "SyntaxError",
-    "notch.js не загрузится в настоящем окне: " + e.message);
+// каждое окно и имя, которое кладёт его preload
+for (const [file, bridge] of [["notch.js", "api"], ["cleanup.js", "binClean"]]) {
+  const code = fs.readFileSync(path.join(__dirname, "..", "renderer", file), "utf8");
+  const ctx = vm.createContext({});
+  // как делает contextBridge: свойство на самом глобальном объекте окна, неизменяемое
+  vm.runInContext(`Object.defineProperty(globalThis, "${bridge}", { value: {}, writable: false, configurable: false });
+    globalThis.window = globalThis;`, ctx);
+  try {
+    new vm.Script(code, { filename: file }).runInContext(ctx);
+  } catch (e) {
+    // ReferenceError/TypeError про document — нормально: DOM тут нет. Важно, что не SyntaxError.
+    assert.ok(e.name !== "SyntaxError", `${file} не загрузится в настоящем окне: ${e.message}`);
+  }
+  console.log(`  ✓ ${file} загружается рядом с мостиком preload`);
 }
-console.log("Окно:\n  ✓ notch.js загружается рядом с мостиком preload\n\n1 проверок прошло");
+console.log("\n2 проверок прошло");

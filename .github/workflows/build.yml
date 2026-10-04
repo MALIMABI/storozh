@@ -38,7 +38,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - uses: actions/upload-artifact@v4
         with:
-          name: Storozh-${{ matrix.name }}
+          name: Bin-${{ matrix.name }}
           path: ${{ matrix.files }}
 
   release:

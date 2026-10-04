@@ -1,15 +1,15 @@
 {
-  "name": "storozh",
-  "productName": "Сторож",
-  "version": "0.2.5",
-  "description": "Сторож — чёлка-приёмник для креативщиков: бросаешь файл, он сам уезжает в нужную папку (FOOTAGE, MUSIC, SOUND, LUTS…). Следит за Загрузками.",
+  "name": "bin",
+  "productName": "Bin",
+  "version": "0.3.0",
+  "description": "Bin — чёлка-приёмник для креативщиков: бросаешь файл, он сам уезжает в нужную папку (FOOTAGE, MUSIC, SOUND, LUTS…). Следит за Загрузками.",
   "main": "src/main.js",
   "author": "MILAMABI",
   "license": "UNLICENSED",
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node test/sorter.test.js && node test/renderer.test.js && node test/main.smoke.js",
+    "test": "node test/sorter.test.js && node test/cleanup.test.js && node test/renderer.test.js && node test/main.smoke.js",
     "dist:mac-arm": "electron-builder --mac dmg --arm64 --publish never",
     "dist:mac-intel": "electron-builder --mac dmg --x64 --publish never",
     "dist:win": "electron-builder --win nsis --x64 --publish never"
@@ -19,8 +19,8 @@
     "electron-builder": "^25.1.8"
   },
   "build": {
-    "appId": "app.malimabi.storozh",
-    "productName": "Сторож",
+    "appId": "app.malimabi.bin",
+    "productName": "Bin",
     "files": [
       "src/**/*",
       "renderer/**/*",
@@ -45,25 +45,25 @@
       "identity": null,
       "extendInfo": {
         "LSUIElement": true,
-        "NSDownloadsFolderUsageDescription": "Сторож следит за новыми файлами в Загрузках и предлагает разложить их по папкам.",
-        "NSDesktopFolderUsageDescription": "Сторож раскладывает файлы, которые ты перетаскиваешь с Рабочего стола.",
-        "NSDocumentsFolderUsageDescription": "Сторож кладёт документы в папку Документы."
+        "NSDownloadsFolderUsageDescription": "Bin следит за новыми файлами в Загрузках и предлагает разложить их по папкам.",
+        "NSDesktopFolderUsageDescription": "Bin раскладывает файлы, которые ты перетаскиваешь с Рабочего стола.",
+        "NSDocumentsFolderUsageDescription": "Bin кладёт документы в папку Документы."
       }
     },
     "dmg": {
-      "title": "Сторож",
-      "artifactName": "Storozh-${version}-${arch}.dmg"
+      "title": "Bin",
+      "artifactName": "Bin-${version}-${arch}.dmg"
     },
     "win": {
       "icon": "build/icon.png",
       "target": "nsis",
-      "artifactName": "Storozh-Setup-${version}.${ext}"
+      "artifactName": "Bin-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "shortcutName": "Сторож"
+      "shortcutName": "Bin"
     },
     "compression": "maximum",
     "afterPack": "build/afterPack.js",

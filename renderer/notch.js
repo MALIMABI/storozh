@@ -1,5 +1,5 @@
 /*!
- * Сторож
+ * Bin
  * © 2026 MILAMABI. Все права защищены. Проприетарное ПО.
  */
 // Чёлка: свёрнута в невидимую полоску; раскрывается, когда к ней тащат файл,
@@ -92,11 +92,12 @@ async function showHover() {
     </div>`).join("");
   show("hover", `
     <div class="row">
-      <div class="grow"><div class="title">Сторож</div><div class="sub">Брось файл — разложу</div></div>
+      <div class="grow"><div class="title">Bin</div><div class="sub">Брось файл — разложу</div></div>
+      <button class="x" data-cleanup title="Почистить кэш, разобрать старое, проекты">Уборка</button>
       <div class="sub">Загрузки</div>
       <div class="modes" title="Что делать с новыми файлами в Загрузках">${modes}</div>
     </div>
-    ${items ? `<div class="list">${items}</div>` : `<div class="hint">Пока ничего не раскладывал</div>`}`, 440);
+    ${items ? `<div class="list">${items}</div>` : `<div class="hint">Пока ничего не раскладывал</div>`}`, 500);
 }
 
 /* ---------- перетаскивание ---------- */
@@ -235,8 +236,10 @@ island.addEventListener("click", (e) => {
   if (t.dataset.undo) { bridge.undo(t.dataset.undo); return; }
   if (t.dataset.mode) { bridge.setMode(t.dataset.mode); island.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b === t)); return; }
   if ("other" in t.dataset) return showOtherFolders();
+  if ("skipRemind" in t.dataset) return hide();
   if ("skip" in t.dataset) return answer("skip");
   if ("trash" in t.dataset) return answer("trash");
+  if ("cleanup" in t.dataset) { bridge.openCleanup(); hide(); return; }
   if (t.dataset.kind && mode === "card" && asks.length) return answer(t.dataset.kind);
 });
 
@@ -267,11 +270,22 @@ bridge.onEvent((m) => {
   if (m.type === "undone") return showNote(m.text, false);
   if (m.type === "mode" && st) st.settings.downloads = m.mode;
   if (m.type === "peek") { showHover(); hideLater(6000); return; }
+  if (m.type === "remind") {
+    if (mode !== "idle") return;
+    show("card", `
+      <div class="row">${ico("OTHER")}
+        <div class="grow"><div class="name">Можно освободить место</div>
+        <div class="where" style="white-space:normal">${esc(m.text)} — заглянем в Уборку?</div></div>
+      </div>
+      <div class="actions"><button class="pill main" data-cleanup>Открыть Уборку</button><button class="pill quiet" data-skip-remind>Потом</button></div>`, 440);
+    hideLater(12000);
+    return;
+  }
   if (m.type === "hello") {
     if (mode !== "idle") return;
     show("card", `
       <div class="row">${ico("DROP")}
-        <div class="grow"><div class="name">Сторож на месте</div>
+        <div class="grow"><div class="name">Bin на месте</div>
         <div class="where" style="white-space:normal">${m.first ? "Перетащи файл к чёлке — разложу по папкам. Наведи мышь — покажу последнее." : "Перетаскивай файлы к чёлке"}</div></div>
       </div>`, 460);
     hideLater(m.first ? 7000 : 2500);

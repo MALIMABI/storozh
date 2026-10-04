@@ -1,5 +1,5 @@
 /*!
- * Сторож
+ * Bin
  * © 2026 MILAMABI. Все права защищены. Проприетарное ПО.
  */
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
@@ -14,5 +14,6 @@ contextBridge.exposeInMainWorld("api", {
   undo: (id) => ipcRenderer.invoke("undo", id),
   reveal: (p) => ipcRenderer.invoke("reveal", p),
   setMode: (mode) => ipcRenderer.invoke("mode:set", mode),
+  openCleanup: (view) => ipcRenderer.invoke("cleanup:open", view),
   onEvent: (fn) => ipcRenderer.on("event", (_e, msg) => fn(msg)),
 });

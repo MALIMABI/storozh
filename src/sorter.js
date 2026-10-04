@@ -1,5 +1,5 @@
 /*!
- * Сторож
+ * Bin
  * © 2026 MILAMABI. Все права защищены. Проприетарное ПО.
  */
 // Логика раскладки: что это за файл или папка и куда его положить.
@@ -333,7 +333,13 @@ function isPartial(name) {
     /^(Unconfirmed|Не подтверждено|Неподтвержд)/i.test(name) || /\.(!ut|!qb|aria2|crswap|sb-[a-z0-9]+)$/i.test(name);
 }
 
+// Один ли это диск (перенос мгновенный, архив места не освободит)
+function sameDisk(a, b) {
+  try { return fs.statSync(a).dev === fs.statSync(b).dev; } catch { return false; }
+}
+
 module.exports = {
+  sameDisk,
   CATEGORIES, EXT, defaultRoots, classify, classifyFolder, plan, destFor, unique, move, unpackZip,
   dateAdded, audioKind, wavSeconds, isPartial, isHidden, extOf, sizeOf,
 };

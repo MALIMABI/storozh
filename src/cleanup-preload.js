@@ -1,0 +1,17 @@
+/*!
+ * Bin
+ * © 2026 MILAMABI. Все права защищены. Проприетарное ПО.
+ */
+// Мостик для окна «Уборка»
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("binClean", {
+  info: () => ipcRenderer.invoke("clean:info"),
+  scan: () => ipcRenderer.invoke("clean:scan"),
+  trash: (ids) => ipcRenderer.invoke("clean:trash", ids),
+  tidy: (list) => ipcRenderer.invoke("clean:tidy", list),
+  undoBatch: (batch) => ipcRenderer.invoke("clean:undoBatch", batch),
+  archive: (p) => ipcRenderer.invoke("clean:archive", p),
+  reveal: (p) => ipcRenderer.invoke("reveal", p),
+  onProgress: (fn) => ipcRenderer.on("clean:progress", (_e, text) => fn(text)),
+});

@@ -1,0 +1,148 @@
+// Движок уборки: node test/cleanup.test.js
+const assert = require("assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const zlib = require("zlib");
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bin-clean-"));
+const H = path.join(tmp, "home");
+process.env.HOME = H;
+process.env.USERPROFILE = H;
+const C = require("../src/cleanup");
+
+const DAY = 86400000;
+function mk(rel, bytes = 1000, daysAgo = 0, fill = null) {
+  const p = path.join(H, rel);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const b = Buffer.alloc(bytes, fill == null ? Math.floor(Math.random() * 255) : fill);
+  if (fill == null) b.write(Math.random().toString(36), 0);         // разное содержимое
+  fs.writeFileSync(p, b);
+  const t = new Date(Date.now() - daysAgo * DAY);
+  fs.utimesSync(p, t, t);
+  return p;
+}
+function prproj(rel, refs, daysAgo = 0) {
+  const p = path.join(H, rel);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const xml = `<?xml version="1.0"?><PremiereData>${refs.map((r) => `<ActualMediaFilePath>${r.replace(/&/g, "&amp;")}</ActualMediaFilePath>`).join("")}</PremiereData>`;
+  fs.writeFileSync(p, zlib.gzipSync(xml));
+  const t = new Date(Date.now() - daysAgo * DAY);
+  fs.utimesSync(p, t, t);
+  return p;
+}
+
+let passed = 0;
+async function t(name, fn) {
+  try { await fn(); passed++; console.log("  ✓", name); }
+  catch (e) { console.error("  ✗", name, "\n   ", e.stack.split("\n").slice(0, 3).join("\n    ")); process.exitCode = 1; }
+}
+
+(async () => {
+  // --- раскладка «как у Миши» ---
+  const W = "Desktop/old wedding";
+  mk(`${W}/A001.MOV`, 60000, 160);
+  const music = mk("Downloads/music & beat.mp3", 8000, 400);
+  prproj(`${W}/Project/wed.prproj`, [path.join(H, W, "A001.MOV"), music], 156);
+  mk(`${W}/Proxies/A001_Proxy.mov`, 10000, 156);
+  mk(`${W}/Project/Adobe Premiere Pro Video Previews/x.mxf`, 5000, 1);       // свежий кэш не делает проект свежим
+  for (let i = 1; i <= 8; i++) mk(`${W}/Project/Adobe Premiere Pro Auto-Save/w${i}.prproj`, 100, 150 + i);
+  mk(`${W}/Footage/A001.pek`, 300, 1);
+
+  const R = "Desktop/active reel";
+  const beat = mk("Downloads/beat.wav", 7 * 1048576, 60, 7);
+  fs.mkdirSync(path.join(H, R), { recursive: true });
+  fs.copyFileSync(beat, path.join(H, R, "beat.wav"));                      // дубликат: тот, что в проекте, не используется
+  prproj(`${R}/reel.prproj`, [beat], 2);
+
+  mk("Desktop/malimabi/A/a.prproj", 100, 10);                              // контейнер с двумя проектами
+  mk("Desktop/malimabi/B/b.prproj", 100, 50);
+  mk("Desktop/loose.prproj", 100, 200);                                    // проект прямо на столе
+  mk("Desktop/скрин.png", 100, 0.003);                                     // ~4 минуты назад
+
+  const dup1 = mk("Downloads/IMG_5071.MOV", 6 * 1048576, 300, 3);
+  fs.copyFileSync(dup1, path.join(H, "Downloads/IMG_5071 2.MOV"));
+
+  mk("Library/Application Support/Adobe/Common/Media Cache Files/a.cfa", 20000, 3);
+  mk("Movies/CapCut/User Data/Cache/x.png", 3000, 3);
+  for (let i = 1; i <= 9; i++) mk(`Documents/Adobe/Premiere Pro/26.0/Auto-Save/x${i}.prproj`, 200, 30 * i);
+
+  mk("Downloads/Pack.zip", 3000, 30); fs.mkdirSync(path.join(H, "Downloads/Pack"));
+  mk("Downloads/tool.dmg", 9000, 30);
+  for (let i = 0; i < 12; i++) mk(`Downloads/SFX Pack/w${i}.wav`, 300, 300);
+  mk("Downloads/contract.pdf", 1000, 40);
+
+  const res = await C.scan({ roots: C.defaultRoots() });
+  const P = (name) => res.projects.find((p) => p.name === name);
+
+  console.log("Проекты:");
+  await t("свадьба — старая (по живым файлам, кэш не в счёт)", async () => {
+    const p = P("old wedding");
+    assert.ok(p, "проект не найден");
+    assert.strictEqual(p.status, "archive");
+    assert.ok(p.age >= 155 && p.age <= 157, `возраст ${p.age}`);
+    assert.strictEqual(p.latestFile, path.join("Project", "wed.prproj"));
+  });
+  await t("рилс — активный", async () => assert.strictEqual(P("active reel").status, "active"));
+  await t("контейнер malimabi не сливает проекты в один", async () => {
+    assert.ok(P("A") && P("B"));
+    assert.ok(!P("malimabi"));
+    assert.ok(!P("Desktop"));
+  });
+
+  console.log("Чистка:");
+  const C_ = (id) => res.clean.find((c) => c.id === id);
+  await t("общие кэши: Premiere и CapCut", async () => {
+    assert.ok(C_("cache:Premiere — Media Cache"));
+    assert.ok(C_("cache:CapCut — кэш"));
+  });
+  await t("кэш превью и пики в проектах", async () => {
+    const c = C_("cache:projects");
+    assert.ok(c.paths.some((p) => p.endsWith("Video Previews")));
+    assert.ok(c.paths.some((p) => p.endsWith("A001.pek")));
+  });
+  await t("автосейвы: 5 свежих оставлены, старше 14 дней — убрать", async () => {
+    const a = C_("autosaves");
+    assert.strictEqual(a.paths.filter((p) => p.includes("old wedding")).length, 3);
+    assert.strictEqual(a.paths.filter((p) => p.includes("Documents")).length, 4);
+  });
+  await t("распакованный архив найден", async () => assert.deepStrictEqual(C_("unpacked").paths, [path.join(H, "Downloads/Pack.zip")]));
+  await t("дубликаты: оставлен используемый трек, лишняя копия IMG — та, что с « 2»", async () => {
+    const d = C_("dups");
+    const g1 = d.groups.find((g) => g.keep.endsWith("beat.wav"));
+    assert.strictEqual(g1.keep, beat);
+    assert.deepStrictEqual(g1.extra, [path.join(H, R, "beat.wav")]);
+    const g2 = d.groups.find((g) => g.keep.endsWith("IMG_5071.MOV"));
+    assert.deepStrictEqual(g2.extra, [path.join(H, "Downloads/IMG_5071 2.MOV")]);
+  });
+  await t("полная сверка содержимого перед удалением", async () => {
+    assert.ok(await C.sameContent(dup1, path.join(H, "Downloads/IMG_5071 2.MOV")));
+    assert.ok(!(await C.sameContent(dup1, beat)));
+  });
+
+  console.log("Разбор:");
+  const T = (name) => res.tidy.find((i) => i.name === name);
+  await t("трек из проекта не трогаем, имя с & прочитано из XML", async () => assert.ok(T("music & beat.mp3").skip));
+  await t("проекты — в свой раздел, не в разбор", async () => {
+    assert.strictEqual(T("old wedding").kind, "PROJECT");
+    assert.ok(T("old wedding").skip);
+  });
+  await t("свежий скриншот (полчаса) пока не трогаем", async () => assert.ok(!T("скрин.png")));
+  await t("пак звуков → SOUND, договор → Documents, установщик — спросить", async () => {
+    assert.strictEqual(T("SFX Pack").kind, "SOUND");
+    assert.ok(T("contract.pdf").dest.includes(path.join("Documents")));
+    assert.deepStrictEqual(T("tool.dmg").choices, ["PLUGINS", "APPS"]);
+  });
+
+  console.log("Архив:");
+  await t("архив проекта: без кэша, прокси и автосейвов, с _АРХИВ.txt", async () => {
+    const dest = path.join(tmp, "ArchiveDisk");
+    const r = await C.archiveProject(path.join(H, W), dest);
+    const got = [];
+    (function walk(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(path.join(d, e.name)) : got.push(path.relative(r.dest, path.join(d, e.name))); })(r.dest);
+    assert.deepStrictEqual(got.sort(), ["A001.MOV", path.join("Project", "wed.prproj"), "_АРХИВ.txt"].sort());
+  });
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+  console.log(`\n${passed} проверок прошло${process.exitCode ? ", есть ошибки" : ""}`);
+})();

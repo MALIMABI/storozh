@@ -1,14 +1,14 @@
 /*!
- * Сторож
+ * Bin
  * © 2026 MILAMABI. Все права защищены.
  */
 // Подпись приложения на Mac без сертификата Apple (ad-hoc) — так же, как в Playhead.
-// Постоянное требование «это app.malimabi.storozh», чтобы macOS не забывала
+// Постоянное требование «это app.malimabi.bin», чтобы macOS не забывала
 // разрешение на папку Загрузки после каждого обновления.
 const { execFileSync } = require("child_process");
 const path = require("path");
 
-const BUNDLE_ID = "app.malimabi.storozh";
+const BUNDLE_ID = "app.malimabi.bin";
 
 exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== "darwin") return;

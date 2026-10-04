@@ -173,7 +173,7 @@ async function t(name, fn) {
     assert.ok(S.isPartial("Не подтверждено 174788.~"));
     assert.ok(S.isPartial("Unconfirmed 551203.crdownload"));
     assert.ok(S.isPartial("clip.mov~"));
-    assert.ok(!S.isPartial("Storozh-macOS-AppleSilicon (2).zip"));
+    assert.ok(!S.isPartial("Bin-macOS-AppleSilicon (2).zip"));
   });
 
   fs.rmSync(tmp, { recursive: true, force: true });
