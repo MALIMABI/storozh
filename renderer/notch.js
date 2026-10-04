@@ -99,7 +99,7 @@ async function showHover() {
   const items = st.history.slice(0, 3).map((e) => `
     <div class="item">${ico(e.kind)}
       <div class="grow"><div class="name">${esc(e.name)}</div><div class="where link" data-reveal="${esc(e.dest)}">${esc(e.where)}</div></div>
-      <button class="x" data-undo="${esc(e.id)}" title="Вернуть обратно">Отменить</button>
+      <button class="iconbtn" data-undo="${esc(e.id)}" title="Отменить — вернуть на место" aria-label="Отменить"><svg viewBox="0 0 16 16"><path d="${ICONS.UNDO}"/></svg></button>
     </div>`).join("");
   show("hover", `
     <div class="row">
@@ -116,8 +116,8 @@ async function showHover() {
 function recentBlock(items) {
   if (!items) return shelf.length ? "" : `<div class="hint">Пока ничего не раскладывал</div>`;
   const hidden = !!st.settings.hideRecent;
-  return `<div class="shelfhead"><div class="sub">Последнее</div>
-      <button class="x" data-recent-toggle>${hidden ? "Показать" : "Скрыть"}</button></div>
+  return `<div class="shelfhead"><div class="label">Последнее</div>
+      <button class="textbtn" data-recent-toggle>${hidden ? "Показать" : "Скрыть"}</button></div>
     ${hidden ? "" : `<div class="list">${items}</div>`}`;
 }
 
@@ -134,7 +134,7 @@ function shelfBlock() {
   const all = shelf.length > 1 ? `<div class="tile all" draggable="true" data-shelf-all title="Перетащи все сразу">
       <b>${shelf.length}</b><span>все сразу</span></div>` : "";
   return `
-    <div class="shelfhead"><div class="sub">Полка — перетащи файл, куда нужно</div><button class="x" data-shelf-clear>Очистить</button></div>
+    <div class="shelfhead"><div class="label">Полка <span>· перетащи файл, куда нужно</span></div><button class="textbtn" data-shelf-clear>Очистить</button></div>
     <div class="shelf">${tiles}${all}</div>`;
 }
 

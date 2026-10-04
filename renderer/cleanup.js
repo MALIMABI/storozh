@@ -13,6 +13,10 @@ function human(n) {
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
   return `${i < 2 ? Math.round(n) : n.toFixed(1)} ${u[i]}`;
 }
+const plural = (n, one, few, many) => {
+  const m = n % 10, mm = n % 100;
+  return `${n} ${m === 1 && mm !== 11 ? one : m >= 2 && m <= 4 && (mm < 12 || mm > 14) ? few : many}`;
+};
 const days = (n) => {
   const m = n % 10, mm = n % 100;
   const w = m === 1 && mm !== 11 ? "день" : m >= 2 && m <= 4 && (mm < 12 || mm > 14) ? "дня" : "дней";
@@ -124,13 +128,13 @@ function renderClean(v, bar) {
     <div class="group">${items.map((c) => {
       const off = blocked(c);
       const hint = off ? `<span class="warn">${esc(c.app)} открыт — закрой, чтобы почистить</span>` : esc(CLEAN_HINT[c.id] || "Пересоздаётся само");
-      const count = c.groups ? `${c.groups.length} групп` : c.count != null ? `${c.count} шт.` : `${c.paths.length} шт.`;
+      const count = c.groups ? plural(c.groups.length, "группа", "группы", "групп") : c.count != null ? `${c.count} шт.` : `${c.paths.length} шт.`;
       const det = state.open.has(c.id) ? `<div class="details">${(c.groups
         ? c.groups.slice(0, 8).map((g) => `<div>оставлю ${esc(short(g.keep))} · убираю ${g.extra.length}</div>`)
         : c.paths.slice(0, 8).map((p) => `<div>${esc(short(p))}${c.why && c.why[p] ? ` <span class="note">— ${esc(c.why[p])}</span>` : ""}</div>`)).join("")}${(c.groups || c.paths).length > 8 ? `<div>…и ещё ${(c.groups || c.paths).length - 8}</div>` : ""}</div>` : "";
       return `<div class="row ${off ? "off" : ""}">
           <input type="checkbox" data-clean="${esc(c.id)}" ${state.sel.clean.has(c.id) ? "checked" : ""} ${off ? "disabled" : ""}>
-          <div class="grow"><div class="title">${esc(c.label)}</div><div class="meta">${hint} · ${count}</div></div>
+          <div class="grow"><div class="title">${esc(c.label)}</div><div class="meta wrap">${count} · ${hint}</div></div>
           <button class="more" data-open="${esc(c.id)}">${state.open.has(c.id) ? "Скрыть" : "Что внутри"}</button>
           <div class="size">${human(c.size)}</div>
         </div>${det}`;
@@ -171,20 +175,21 @@ function renderTidy(v, bar) {
     const k = state.sel.tidy.get(i.src) || i.kind;
     (groups[k] = groups[k] || []).push(i);
   }
-  v.innerHTML = TIDY_ORDER.filter((k) => groups[k]).map((k) => `
-    <div class="group"><h3><span class="dot" style="--c:var(--${k});display:inline-block;margin-right:6px"></span>${esc(KIND_NAME[k] || k)}</h3>
+  v.innerHTML = `<div class="group">${TIDY_ORDER.filter((k) => groups[k]).map((k) => `
+      <h3><span class="dot" style="--c:var(--${k});display:inline-block;margin-right:6px;width:8px;height:8px"></span>${esc(KIND_NAME[k] || k)} · ${groups[k].length}</h3>
       ${groups[k].map((i) => {
         const chosen = state.sel.tidy.get(i.src);
         // любой файл можно отправить в Корзину прямо из разбора
         const base = i.sortKind || i.kind;
+        const cur = chosen || i.kind;
         const opts = i.empty ? [] : [...new Set([...(i.choices || [base]), base, "TRASH"])];
-        const choice = opts.length ? `<select data-kind="${esc(i.src)}">${opts.map((c) => `<option value="${c}" ${c === (chosen || i.kind) ? "selected" : ""}>${OPT_NAME[c] || c}</option>`).join("")}</select>` : "";
+        const choice = opts.length ? `<select class="kind" style="--c:var(--${cur})" data-kind="${esc(i.src)}">${opts.map((c) => `<option value="${c}" ${c === cur ? "selected" : ""}>${OPT_NAME[c] || c}</option>`).join("")}</select>` : "";
         return `<div class="row">
           <input type="checkbox" data-tidy="${esc(i.src)}" ${state.sel.tidy.has(i.src) ? "checked" : ""}>
           <div class="grow"><div class="title">${esc(i.name)}</div><div class="meta">→ ${esc(destLabel(i))}</div></div>
           ${choice}<div class="size">${human(i.size)}</div></div>`;
-      }).join("")}
-    </div>`).join("") + (skip.length ? skipBlock(skip) : "");
+      }).join("")}`).join("")}
+    </div>` + (skip.length ? skipBlock(skip) : "");
   const n = state.sel.tidy.size;
   bar.hidden = false;
   bar.innerHTML = `<div class="grow">Выбрано: ${n} · ${human(todo.filter((i) => state.sel.tidy.has(i.src)).reduce((s, i) => s + i.size, 0))}</div>
@@ -242,16 +247,15 @@ function renderProjects(v, bar) {
       ${list.map((p) => `<div class="row">
         <input type="checkbox" data-proj="${esc(p.path)}" ${state.sel.proj.has(p.path) ? "checked" : ""}>
         <span class="dot status-${p.status}"></span>
-        <div class="grow"><div class="title">${esc(p.name)}</div>
-          <div class="meta">${esc(p.apps.join(", "))} · изменён ${p.age === 0 ? "сегодня" : days(p.age) + " назад"}${p.cache + p.proxies ? ` · кэш и прокси ${human(p.cache + p.proxies)}` : ""} · ${esc(short(p.path))}</div>
+        <div class="grow"><div class="title"><button class="link" data-reveal="${esc(p.path)}" title="${esc(short(p.path))} — показать в Finder">${esc(p.name)}</button></div>
+          <div class="meta">${esc(p.apps.join(", "))} · ${p.age === 0 ? "сегодня" : days(p.age) + " назад"}${p.cache + p.proxies ? ` · кэш и прокси ${human(p.cache + p.proxies)}` : ""}</div>
           ${p.usedBy && p.usedBy.length ? `<div class="meta warn">Его файлы нужны: ${esc(p.usedBy.join(", "))}</div>` : ""}</div>
         <div class="size">${human(p.total)}</div>
-        <button class="btn sm" data-reveal="${esc(p.path)}">Показать</button>
         ${p.status !== "active" ? `<button class="btn sm" data-archive="${esc(p.path)}">В архив…</button>` : ""}
         <button class="btn sm ghost-danger" data-trash-proj="${esc(p.path)}" title="Удалить папку проекта в Корзину">Удалить</button>
       </div>`).join("")}
     </div>`).join("") +
-    `<div class="note">«В архив…» копирует проект на выбранный диск без кэша и прокси, сверяет каждый файл и только потом отправляет оригинал в Корзину.
+    `<div class="note">Нажми на название — откроется в Finder. «В архив…» копирует проект на выбранный диск без кэша и прокси, сверяет каждый файл и только потом отправляет оригинал в Корзину.
       «Удалить» отправляет папку проекта в Корзину целиком — пока Корзина не очищена, всё можно вернуть.</div>`;
   const n = state.sel.proj.size;
   if (!n) return;

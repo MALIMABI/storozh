@@ -1,7 +1,7 @@
 {
   "name": "bin",
   "productName": "Bin",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Bin — чёлка-приёмник для креативщиков: бросаешь файл, он сам уезжает в нужную папку (FOOTAGE, MUSIC, SOUND, LUTS…). Следит за Загрузками.",
   "main": "src/main.js",
   "author": "MILAMABI",
