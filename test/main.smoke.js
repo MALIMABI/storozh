@@ -14,13 +14,14 @@ fs.mkdirSync(path.join(HOME, ".Trash"), { recursive: true });
 process.env.HOME = HOME;                       // os.homedir() → наш временный дом
 process.env.USERPROFILE = HOME;                // то же для Windows
 
+let ready = false;
 const events = [];
 const handlers = {};
 const bounds = [];
 const fakeElectron = {
   app: {
     requestSingleInstanceLock: () => true,
-    whenReady: () => Promise.resolve(),
+    whenReady: () => new Promise((r) => setTimeout(() => { ready = true; r(); }, 50)),
     getPath: (n) => dirs[n],
     isPackaged: false,
     dock: { hide() {} },
@@ -37,15 +38,20 @@ const fakeElectron = {
   Menu: { buildFromTemplate: (t) => t },
   nativeImage: { createFromPath: () => ({ setTemplateImage() {} }) },
   ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; }, on: (ch, fn) => { handlers[ch] = fn; } },
-  screen: {
-    getPrimaryDisplay: () => ({ bounds: { x: 0, y: 0, width: 1512, height: 982 }, workArea: { x: 0, y: 37, width: 1512, height: 945 } }),
-    on() {},
-  },
+};
+// как в настоящем Electron: взять screen можно сразу, а вызывать — только после ready
+const notReady = () => { if (!ready) throw new Error("The 'screen' module can't be used before the app 'ready' event"); };
+const screenImpl = {
+  getPrimaryDisplay: () => notReady() || ({ bounds: { x: 0, y: 0, width: 1512, height: 982 }, workArea: { x: 0, y: 37, width: 1512, height: 945 } }),
+  on() { notReady(); },
+};
+Object.assign(fakeElectron, {
+  screen: screenImpl,
   shell: {
     trashItem: async (p) => fs.renameSync(p, path.join(HOME, ".Trash", path.basename(p))),
     showItemInFolder() {}, openPath() {},
   },
-};
+});
 // FAKE_MAC=1 — проверить ветку macOS (окно на месте чёлки) на любой системе
 if (process.env.FAKE_MAC) Object.defineProperty(process, "platform", { value: "darwin" });
 const MAC = process.platform === "darwin";

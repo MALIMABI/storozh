@@ -54,7 +54,7 @@ function idleSize() {
   return { w: 240, h: isMac ? 5 : 6 };
 }
 
-let current = idleSize();
+let current = { w: 0, h: 0 };            // реальный размер выставит createNotch — screen доступен только после ready
 function place(w, h) {
   const { d } = geometry();
   current = { w: Math.round(w), h: Math.round(h) };
