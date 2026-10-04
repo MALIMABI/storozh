@@ -494,7 +494,23 @@ async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, med
   onProgress("Составляю план разбора…");
   const tidy = await planTidy(refs, mediaRoot, stale);
 
+  // чьи файлы лежат в папке проекта: если другой проект на них ссылается, удалять папку опасно
+  const real = projects.filter((p) => !p.loose);
+  const ownerOf = (pf) => real.find((q) => under(pf, q.path));
+  const usedBy = new Map();
+  for (const [ref, pfs] of refs.paths) {
+    const home_ = real.find((q) => under(ref, q.path));
+    if (!home_) continue;
+    for (const pf of pfs) {
+      const o = ownerOf(pf);
+      if (o === home_) continue;
+      if (!usedBy.has(home_.path)) usedBy.set(home_.path, new Set());
+      usedBy.get(home_.path).add(o ? o.name : path.basename(pf));
+    }
+  }
+
   const list = projects.filter((p) => !p.loose).sort((a, b) => b.total - a.total).map((p) => ({
+    usedBy: [...(usedBy.get(p.path) || [])].slice(0, 5),
     path: p.path, name: p.name, apps: p.apps, status: p.status, age: p.age, latest: p.latest, latestFile: p.latestFile,
     total: p.total, cache: p.cache, proxies: p.proxies, projectFiles: p.projectFiles,
     usesAE: p.apps.includes("After Effects"),

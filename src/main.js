@@ -490,6 +490,36 @@ ipcMain.handle("clean:undoBatch", async (_e, batch) => {
   return { back };
 });
 
+// Удалить проекты целиком (в Корзину) — с подтверждением
+ipcMain.handle("clean:trashProjects", async (_e, roots) => {
+  if (!lastScan) return { error: "сначала нужен осмотр" };
+  const list = roots.map((r) => lastScan.projects.find((p) => p.path === r)).filter(Boolean);
+  if (!list.length) return { trashed: 0 };
+  const size = list.reduce((s, p) => s + p.total, 0);
+  const active = list.filter((p) => p.status === "active");
+  const shared = list.filter((p) => p.usedBy && p.usedBy.length);
+  const names = list.slice(0, 6).map((p) => "• " + p.name).join("\n") + (list.length > 6 ? `\n…и ещё ${list.length - 6}` : "");
+  const warn = [
+    active.length ? `В работе: ${active.map((p) => p.name).join(", ")}.` : "",
+    shared.length ? `Файлы из ${shared.map((p) => `«${p.name}»`).join(", ")} используются в других проектах — они уйдут в офлайн.` : "",
+  ].filter(Boolean).join("\n");
+  const ok = await dialog.showMessageBox(cleanWin, {
+    type: warn ? "warning" : "question",
+    buttons: [`В Корзину (${C.human(size)})`, "Отмена"], defaultId: warn ? 1 : 0, cancelId: 1,
+    message: list.length === 1 ? `Удалить проект «${list[0].name}»?` : `Удалить проекты: ${list.length}?`,
+    detail: `${names}\n\nПапки целиком уйдут в Корзину — пока она не очищена, всё можно вернуть.${warn ? "\n\n" + warn : ""}`,
+  });
+  if (ok.response !== 0) return { cancelled: true };
+  let trashed = 0, freed = 0;
+  const failed = [];
+  for (const p of list) {
+    try { await shell.trashItem(p.path); trashed++; freed += p.total; }
+    catch (e) { failed.push(p.name); log("ОШИБКА удаления проекта", p.path, e.message); }
+  }
+  log("проекты в Корзину", { trashed, freed, failed: failed.length });
+  return { trashed, freed, failed };
+});
+
 ipcMain.handle("clean:archive", async (_e, root) => {
   const pick = await dialog.showOpenDialog(cleanWin, {
     title: "Куда сложить архив?", buttonLabel: "Архивировать сюда",

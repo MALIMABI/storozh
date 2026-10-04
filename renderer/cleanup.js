@@ -19,7 +19,7 @@ const days = (n) => {
   return `${n} ${w}`;
 };
 
-const state = { view: "clean", data: null, scanning: false, progress: "", running: {}, sel: { clean: new Set(), tidy: new Map() }, open: new Set(), home: "", busy: false };
+const state = { view: "clean", data: null, scanning: false, progress: "", running: {}, sel: { clean: new Set(), tidy: new Map(), proj: new Set() }, open: new Set(), home: "", busy: false };
 
 /* ---------- навигация ---------- */
 
@@ -221,24 +221,47 @@ function skipBlock(skip) {
 
 const STATUS = { active: "в работе", cooling: "остывает", archive: "давно не трогался" };
 
-function renderProjects(v) {
+function renderProjects(v, bar) {
   const ps = state.data.projects;
   $("subtitle").textContent = "Свежесть — по последнему изменению живых файлов, без кэша и автосейвов";
   if (!ps.length) { v.innerHTML = `<div class="empty"><b>Проектов не нашёл</b>Bin ищет в PROJECTS, Фильмах, Документах, на Рабочем столе и в Загрузках.</div>`; return; }
+  for (const r of [...state.sel.proj]) if (!ps.some((p) => p.path === r)) state.sel.proj.delete(r);
   const groups = ["archive", "cooling", "active"].map((s) => [s, ps.filter((p) => p.status === s)]).filter(([, l]) => l.length);
   v.innerHTML = groups.map(([s, list]) => `
     <div class="group"><h3>${esc({ archive: "Давно не трогались — кандидаты в архив", cooling: "Остывают", active: "В работе" }[s])}</h3>
       ${list.map((p) => `<div class="row">
+        <input type="checkbox" data-proj="${esc(p.path)}" ${state.sel.proj.has(p.path) ? "checked" : ""}>
         <span class="dot status-${p.status}"></span>
         <div class="grow"><div class="title">${esc(p.name)}</div>
-          <div class="meta">${esc(p.apps.join(", "))} · изменён ${p.age === 0 ? "сегодня" : days(p.age) + " назад"}${p.cache + p.proxies ? ` · кэш и прокси ${human(p.cache + p.proxies)}` : ""} · ${esc(short(p.path))}</div></div>
+          <div class="meta">${esc(p.apps.join(", "))} · изменён ${p.age === 0 ? "сегодня" : days(p.age) + " назад"}${p.cache + p.proxies ? ` · кэш и прокси ${human(p.cache + p.proxies)}` : ""} · ${esc(short(p.path))}</div>
+          ${p.usedBy && p.usedBy.length ? `<div class="meta warn">Его файлы нужны: ${esc(p.usedBy.join(", "))}</div>` : ""}</div>
         <div class="size">${human(p.total)}</div>
         <button class="btn sm" data-reveal="${esc(p.path)}">Показать</button>
         ${p.status !== "active" ? `<button class="btn sm" data-archive="${esc(p.path)}">В архив…</button>` : ""}
+        <button class="btn sm ghost-danger" data-trash-proj="${esc(p.path)}" title="Удалить папку проекта в Корзину">Удалить</button>
       </div>`).join("")}
     </div>`).join("") +
     `<div class="note">«В архив…» копирует проект на выбранный диск без кэша и прокси, сверяет каждый файл и только потом отправляет оригинал в Корзину.
-      Медиа, лежащие вне папки проекта, не копируются — их лучше сначала собрать в папку проекта.</div>`;
+      «Удалить» отправляет папку проекта в Корзину целиком — пока Корзина не очищена, всё можно вернуть.</div>`;
+  const n = state.sel.proj.size;
+  if (!n) return;
+  const size = ps.filter((p) => state.sel.proj.has(p.path)).reduce((s, p) => s + p.total, 0);
+  bar.hidden = false;
+  bar.innerHTML = `<div class="grow">Выбрано проектов: ${n} · ${human(size)}</div>
+    <button class="btn" id="projNone">Снять выбор</button>
+    <button class="btn danger" id="projTrash" ${state.busy ? "disabled" : ""}>В Корзину</button>`;
+  $("projNone").onclick = () => { state.sel.proj.clear(); render(); };
+  $("projTrash").onclick = () => trashProjects([...state.sel.proj]);
+}
+
+async function trashProjects(roots) {
+  state.busy = true; render();
+  const r = await bin.trashProjects(roots);
+  state.busy = false;
+  if (r.cancelled) return render();
+  for (const x of roots) state.sel.proj.delete(x);
+  toast(r.error ? "Ошибка: " + r.error : `В Корзине: ${r.trashed} · освобождено ${human(r.freed)}${r.failed && r.failed.length ? ` · не вышло: ${r.failed.join(", ")}` : ""}`, 8000);
+  await scan();
 }
 
 /* ---------- клики ---------- */
@@ -252,6 +275,7 @@ document.addEventListener("change", (e) => {
     render();
   }
   if (t.dataset.kind) { state.sel.tidy.set(t.dataset.kind, t.value); render(); }
+  if (t.dataset.proj) { t.checked ? state.sel.proj.add(t.dataset.proj) : state.sel.proj.delete(t.dataset.proj); render(); }
 });
 
 document.addEventListener("click", async (e) => {
@@ -259,6 +283,7 @@ document.addEventListener("click", async (e) => {
   if (!t) return;
   if (t.dataset.open) { state.open.has(t.dataset.open) ? state.open.delete(t.dataset.open) : state.open.add(t.dataset.open); render(); }
   if (t.dataset.reveal) bin.reveal(t.dataset.reveal);
+  if (t.dataset.trashProj) return trashProjects([t.dataset.trashProj]);
   if (t.dataset.archive) {
     t.disabled = true;
     t.textContent = "Копирую…";

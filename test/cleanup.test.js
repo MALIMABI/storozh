@@ -59,7 +59,7 @@ async function t(name, fn) {
   const beat = mk("Downloads/beat.wav", 7 * 1048576, 60, 7);
   fs.mkdirSync(path.join(H, R), { recursive: true });
   fs.copyFileSync(beat, path.join(H, R, "beat.wav"));                      // дубликат: тот, что в проекте, не используется
-  prproj(`${R}/reel.prproj`, [beat], 2);
+  prproj(`${R}/reel.prproj`, [beat, path.join(H, W, "A001.MOV")], 2);     // рилс берёт кадр со свадьбы
 
   mk("Desktop/malimabi/A/a.prproj", 100, 10);                              // контейнер с двумя проектами
   mk("Desktop/malimabi/B/b.prproj", 100, 50);
@@ -90,6 +90,10 @@ async function t(name, fn) {
     assert.strictEqual(p.latestFile, path.join("Project", "wed.prproj"));
   });
   await t("рилс — активный", async () => assert.strictEqual(P("active reel").status, "active"));
+  await t("свадьба: видно, что её файлы нужны рилсу (удалять опасно)", async () => {
+    assert.deepStrictEqual(P("old wedding").usedBy, ["active reel"]);
+    assert.deepStrictEqual(P("active reel").usedBy, []);
+  });
   await t("контейнер malimabi не сливает проекты в один", async () => {
     assert.ok(P("A") && P("B"));
     assert.ok(!P("malimabi"));
