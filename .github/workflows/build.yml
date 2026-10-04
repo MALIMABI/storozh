@@ -74,7 +74,7 @@ jobs:
           tag_name: ${{ github.event.release.tag_name }}
           files: out/**/*
 
-  # Готовые сборки — в открытый репозиторий MILAMABI/bin: оттуда Bin берёт обновления.
+  # Готовые сборки — в открытый репозиторий MALIMABI/bin: оттуда Bin берёт обновления.
   # Новая версия выкладывается, только когда в package.json поднят номер.
   publish:
     needs: build
@@ -92,13 +92,13 @@ jobs:
           if [ -z "$GH_TOKEN" ]; then echo "::warning::Нет секрета BIN_RELEASES_TOKEN — обновление не выложено"; exit 0; fi
           # страница и лицензия в открытом репо — из папки release-repo
           for f in README.md LICENSE; do
-            sha=$(gh api "repos/MILAMABI/bin/contents/$f" -q .sha 2>/dev/null || true)
-            remote=$(gh api "repos/MILAMABI/bin/contents/$f" -H "Accept: application/vnd.github.raw" 2>/dev/null || true)
+            sha=$(gh api "repos/MALIMABI/bin/contents/$f" -q .sha 2>/dev/null || true)
+            remote=$(gh api "repos/MALIMABI/bin/contents/$f" -H "Accept: application/vnd.github.raw" 2>/dev/null || true)
             if [ "$remote" != "$(cat "release-repo/$f")" ]; then
-              gh api -X PUT "repos/MILAMABI/bin/contents/$f" -f message="Обновить $f" -f content="$(base64 -w0 "release-repo/$f")" ${sha:+-f sha=$sha} >/dev/null && echo "обновлён $f"
+              gh api -X PUT "repos/MALIMABI/bin/contents/$f" -f message="Обновить $f" -f content="$(base64 -w0 "release-repo/$f")" ${sha:+-f sha=$sha} >/dev/null && echo "обновлён $f"
             fi
           done
           V=$(node -p "require('./package.json').version")
-          if gh release view "v$V" -R MILAMABI/bin >/dev/null 2>&1; then echo "v$V уже выложена"; exit 0; fi
+          if gh release view "v$V" -R MALIMABI/bin >/dev/null 2>&1; then echo "v$V уже выложена"; exit 0; fi
           git log -1 --pretty=%B | grep -v -E '^(Co-Authored-By|Claude-Session):' > notes.txt
-          find out -type f \( -name '*.dmg' -o -name '*.exe' \) -print0 | xargs -0 gh release create "v$V" -R MILAMABI/bin --title "Bin $V" --notes-file notes.txt
+          find out -type f \( -name '*.dmg' -o -name '*.exe' \) -print0 | xargs -0 gh release create "v$V" -R MALIMABI/bin --title "Bin $V" --notes-file notes.txt

@@ -1,10 +1,10 @@
 {
   "name": "bin",
   "productName": "Bin",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "Bin — чёлка-приёмник для креативщиков: бросаешь файл, он сам уезжает в нужную папку (FOOTAGE, MUSIC, SOUND, LUTS…). Следит за Загрузками.",
   "main": "src/main.js",
-  "author": "MILAMABI",
+  "author": "MALIMABI",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "scripts": {
@@ -70,7 +70,7 @@
     },
     "compression": "maximum",
     "afterPack": "build/afterPack.js",
-    "copyright": "© 2026 MILAMABI. Все права защищены."
+    "copyright": "© 2026 MALIMABI. Все права защищены."
   },
   "binSupport": {
     "telegram": ""

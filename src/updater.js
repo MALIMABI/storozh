@@ -1,8 +1,8 @@
 /*!
  * Bin
- * © 2026 MILAMABI. Все права защищены. Проприетарное ПО.
+ * © 2026 MALIMABI. Все права защищены. Проприетарное ПО.
  */
-// Обновления: готовые сборки лежат в открытом репозитории MILAMABI/bin (Releases).
+// Обновления: готовые сборки лежат в открытом репозитории MALIMABI/bin (Releases).
 // Код Bin остаётся в закрытом репо — сюда выкладываются только .dmg и .exe.
 //
 // Мак: качаем .dmg, монтируем, после выхода Bin маленький скрипт подменяет
@@ -16,7 +16,7 @@ const os = require("os");
 const path = require("path");
 const { spawn, execFile } = require("child_process");
 
-const REPO = "MILAMABI/bin";
+const REPO = "MALIMABI/bin";
 const API = `https://api.github.com/repos/${REPO}/releases/latest`;
 
 function parse(v) { return String(v || "").replace(/^v/i, "").split(/[.-]/).slice(0, 3).map((n) => parseInt(n, 10) || 0); }

@@ -10,7 +10,7 @@ if (!process.env.CI && !process.argv.includes("--force")) {
 }
 const JO = require("javascript-obfuscator");
 const root = path.join(__dirname, "..");
-const BANNER = "/*! Bin © 2026 MILAMABI. Все права защищены. Копирование, изменение и декомпиляция запрещены. */\n";
+const BANNER = "/*! Bin © 2026 MALIMABI. Все права защищены. Копирование, изменение и декомпиляция запрещены. */\n";
 
 const base = {
   compact: true,

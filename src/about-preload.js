@@ -1,6 +1,6 @@
 /*!
  * Bin
- * © 2026 MILAMABI. Все права защищены. Проприетарное ПО.
+ * © 2026 MALIMABI. Все права защищены. Проприетарное ПО.
  */
 // Мостик для окна «О Bin»
 const { contextBridge, ipcRenderer } = require("electron");
