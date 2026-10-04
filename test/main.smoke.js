@@ -13,6 +13,8 @@ fs.mkdirSync(dirs.downloads, { recursive: true });
 fs.mkdirSync(path.join(HOME, ".Trash"), { recursive: true });
 process.env.HOME = HOME;                       // os.homedir() → наш временный дом
 process.env.USERPROFILE = HOME;                // то же для Windows
+process.env.APPDATA = path.join(HOME, "AppData", "Roaming");
+process.env.LOCALAPPDATA = path.join(HOME, "AppData", "Local");
 
 let ready = false;
 const events = [];
@@ -226,7 +228,9 @@ async function t(name, fn) {
   });
 
   await t("Уборка: осмотр видит кэш, автосейвы и план разбора", async () => {
-    const cache = path.join(HOME, "Library/Application Support/Adobe/Common/Media Cache Files/x.cfa");
+    const cache = process.platform === "win32"
+      ? path.join(HOME, "AppData/Roaming/Adobe/Common/Media Cache Files/x.cfa")
+      : path.join(HOME, "Library/Application Support/Adobe/Common/Media Cache Files/x.cfa");
     fs.mkdirSync(path.dirname(cache), { recursive: true }); fs.writeFileSync(cache, Buffer.alloc(5000));
     const old = path.join(HOME, "Desktop", "old_clip.mp4"); fs.writeFileSync(old, "video");
     const t0 = new Date(Date.now() - 40 * 86400000); fs.utimesSync(old, t0, t0);

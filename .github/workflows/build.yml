@@ -32,7 +32,15 @@ jobs:
         with:
           node-version: 22
       - run: npm install
-      - run: npm test
+      - name: Тесты
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee test.log || {
+            # ошибки — в аннотации, чтобы их было видно без полного лога
+            grep -E "✗|Error|Assertion|expected|actual|^ +at " test.log | head -25 | while IFS= read -r l; do echo "::error::$l"; done
+            exit 1
+          }
       - run: npm run ${{ matrix.script }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"

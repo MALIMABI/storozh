@@ -9,6 +9,12 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bin-clean-"));
 const H = path.join(tmp, "home");
 process.env.HOME = H;
 process.env.USERPROFILE = H;
+process.env.APPDATA = path.join(H, "AppData", "Roaming");          // Windows ищет кэши Adobe тут
+process.env.LOCALAPPDATA = path.join(H, "AppData", "Local");
+const WIN = process.platform === "win32";
+// где на этой системе лежат кэши (относительно дома)
+const PREMIERE_CACHE = WIN ? "AppData/Roaming/Adobe/Common/Media Cache Files" : "Library/Application Support/Adobe/Common/Media Cache Files";
+const CAPCUT_CACHE = WIN ? "AppData/Local/CapCut/User Data/Cache" : "Movies/CapCut/User Data/Cache";
 const C = require("../src/cleanup");
 
 const DAY = 86400000;
@@ -63,8 +69,8 @@ async function t(name, fn) {
   const dup1 = mk("Downloads/IMG_5071.MOV", 6 * 1048576, 300, 3);
   fs.copyFileSync(dup1, path.join(H, "Downloads/IMG_5071 2.MOV"));
 
-  mk("Library/Application Support/Adobe/Common/Media Cache Files/a.cfa", 20000, 3);
-  mk("Movies/CapCut/User Data/Cache/x.png", 3000, 3);
+  mk(`${PREMIERE_CACHE}/a.cfa`, 20000, 3);
+  mk(`${CAPCUT_CACHE}/x.png`, 3000, 3);
   for (let i = 1; i <= 9; i++) mk(`Documents/Adobe/Premiere Pro/26.0/Auto-Save/x${i}.prproj`, 200, 30 * i);
 
   mk("Downloads/Pack.zip", 3000, 30); fs.mkdirSync(path.join(H, "Downloads/Pack"));
