@@ -1,0 +1,213 @@
+// Прогон главного процесса без Electron: node test/main.smoke.js
+// Electron подменяется заглушкой, всё остальное — настоящий код приложения.
+const assert = require("assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const Module = require("module");
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "storozh-main-"));
+const HOME = path.join(tmp, "home");
+const dirs = { downloads: path.join(HOME, "Downloads"), userData: path.join(tmp, "data") };
+fs.mkdirSync(dirs.downloads, { recursive: true });
+fs.mkdirSync(path.join(HOME, ".Trash"), { recursive: true });
+process.env.HOME = HOME;                       // os.homedir() → наш временный дом
+process.env.USERPROFILE = HOME;                // то же для Windows
+
+const events = [];
+const handlers = {};
+const bounds = [];
+const fakeElectron = {
+  app: {
+    requestSingleInstanceLock: () => true,
+    whenReady: () => Promise.resolve(),
+    getPath: (n) => dirs[n],
+    isPackaged: false,
+    dock: { hide() {} },
+    on() {}, quit() {}, setLoginItemSettings() {},
+  },
+  BrowserWindow: class {
+    constructor() { this.webContents = { send: (_ch, msg) => events.push(msg) }; }
+    setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {} loadFile() {}
+    once(_e, cb) { cb(); } on() {} showInactive() {}
+    setBounds(b) { bounds.push(b); }
+    isDestroyed() { return false; } isVisible() { return true; } isAlwaysOnTop() { return true; }
+  },
+  Tray: class { setToolTip() {} setContextMenu(m) { this.menu = m; } },
+  Menu: { buildFromTemplate: (t) => t },
+  nativeImage: { createFromPath: () => ({ setTemplateImage() {} }) },
+  ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; }, on: (ch, fn) => { handlers[ch] = fn; } },
+  screen: {
+    getPrimaryDisplay: () => ({ bounds: { x: 0, y: 0, width: 1512, height: 982 }, workArea: { x: 0, y: 37, width: 1512, height: 945 } }),
+    on() {},
+  },
+  shell: {
+    trashItem: async (p) => fs.renameSync(p, path.join(HOME, ".Trash", path.basename(p))),
+    showItemInFolder() {}, openPath() {},
+  },
+};
+// FAKE_MAC=1 — проверить ветку macOS (окно на месте чёлки) на любой системе
+if (process.env.FAKE_MAC) Object.defineProperty(process, "platform", { value: "darwin" });
+const MAC = process.platform === "darwin";
+const IDLE_H = MAC ? 37 : 6;
+const realLoad = Module._load;
+Module._load = function (req, ...rest) { return req === "electron" ? fakeElectron : realLoad.call(this, req, ...rest); };
+
+const S = require("../src/sorter");
+const month = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; })();
+const MEDIA = path.join(HOME, "MEDIA");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const lastOf = (type) => [...events].reverse().find((e) => e.type === type);
+async function waitFor(type, ms = 20000) {
+  const start = Date.now(), n = events.filter((e) => e.type === type).length;
+  while (Date.now() - start < ms) {
+    if (events.filter((e) => e.type === type).length > n) return lastOf(type);
+    await sleep(100);
+  }
+  throw new Error(`не дождался события ${type}`);
+}
+function wav(p, seconds) {
+  const rate = 8000, data = rate * seconds, b = Buffer.alloc(44 + data);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + data, 4); b.write("WAVE", 8); b.write("fmt ", 12);
+  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24);
+  b.writeUInt32LE(rate, 28); b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write("data", 36); b.writeUInt32LE(data, 40);
+  fs.writeFileSync(p, b);
+}
+
+let passed = 0;
+async function t(name, fn) {
+  try { await fn(); passed++; console.log("  ✓", name); }
+  catch (e) { console.error("  ✗", name, "\n   ", e.message); process.exitCode = 1; }
+}
+
+(async () => {
+  require("../src/main");
+  await sleep(300);
+  console.log("Главный процесс:");
+
+  await t("окно встаёт на место чёлки, по центру, вплотную к верху", async () => {
+    const b = bounds[0];
+    assert.strictEqual(b.y, 0);
+    assert.strictEqual(b.height, IDLE_H);
+    assert.strictEqual(b.x, Math.round((1512 - b.width) / 2));
+  });
+
+  await t("состояние для окна: есть чёлка, категории, режим «спрашивать»", async () => {
+    const st = await handlers["state:get"]();
+    assert.strictEqual(st.hasNotch, MAC);
+    assert.strictEqual(st.settings.downloads, "ask");
+    assert.ok(st.categories.includes("LUTS"));
+  });
+
+  await t("бросил видео в чёлку → MEDIA/FOOTAGE/<месяц>", async () => {
+    const src = path.join(HOME, "Desktop", "clip.mov");
+    fs.mkdirSync(path.dirname(src), { recursive: true }); fs.writeFileSync(src, "video");
+    await handlers.drop(null, [src], null);
+    const e = lastOf("done");
+    assert.strictEqual(e.entry.dest, path.join(MEDIA, "FOOTAGE", month, "clip.mov"));
+    assert.ok(fs.existsSync(e.entry.dest) && !fs.existsSync(src));
+  });
+
+  await t("бросил на пилюлю LUTS — едет туда, куда указал", async () => {
+    const src = path.join(HOME, "Desktop", "weird.bin"); fs.writeFileSync(src, "x");
+    await handlers.drop(null, [src], "LUTS");
+    assert.ok(lastOf("done").entry.dest.startsWith(path.join(MEDIA, "LUTS")));
+  });
+
+  await t("звук на 40 с — вопрос, ответ MUSIC → MEDIA/MUSIC", async () => {
+    const src = path.join(HOME, "Desktop", "jingle.wav"); wav(src, 40);
+    await handlers.drop(null, [src], null);
+    const a = lastOf("ask");
+    assert.deepStrictEqual(a.choices, ["SOUND", "MUSIC"]);
+    await handlers.decide(null, a.id, "MUSIC");
+    assert.ok(lastOf("done").entry.dest.startsWith(path.join(MEDIA, "MUSIC")));
+  });
+
+  await t("«Отменить» возвращает файл на место", async () => {
+    const d = lastOf("done").entry;
+    await handlers.undo(null, d.id);
+    assert.ok(fs.existsSync(path.join(HOME, "Desktop", "jingle.wav")));
+    assert.ok(!fs.existsSync(d.dest));
+    assert.ok(lastOf("undone"));
+  });
+
+  await t("бросил установщик → вопрос «что это?», ответ PLUGINS → MEDIA/PLUGINS", async () => {
+    const src = path.join(HOME, "Desktop", "FilmConvert_Nitrate.dmg"); fs.writeFileSync(src, "dmg");
+    await handlers.drop(null, [src], null);
+    const a = lastOf("ask");
+    assert.ok(a.installer);
+    assert.strictEqual(a.kind, "PLUGINS");
+    await handlers.decide(null, a.id, "PLUGINS");
+    assert.ok(fs.existsSync(path.join(MEDIA, "PLUGINS", "FilmConvert_Nitrate.dmg")));
+  });
+
+  await t("установщик программы → «В Корзину»", async () => {
+    const src = path.join(HOME, "Desktop", "steam.dmg"); fs.writeFileSync(src, "dmg");
+    await handlers.drop(null, [src], null);
+    const a = lastOf("ask");
+    assert.strictEqual(a.kind, "APPS");
+    await handlers.decide(null, a.id, "trash");
+    assert.ok(!fs.existsSync(src) && fs.existsSync(path.join(HOME, ".Trash", "steam.dmg")));
+  });
+
+  await t("пустая папка → в Корзину", async () => {
+    const src = path.join(HOME, "Desktop", "New Folder"); fs.mkdirSync(src);
+    await handlers.drop(null, [src], null);
+    assert.ok(!fs.existsSync(src) && fs.existsSync(path.join(HOME, ".Trash", "New Folder")));
+  });
+
+  await t("новый файл в Загрузках → вопрос «Скачано… разложить?»", async () => {
+    fs.writeFileSync(path.join(dirs.downloads, "Inter.ttf"), "font");
+    const a = await waitFor("ask");
+    assert.ok(a.download);
+    assert.strictEqual(a.kind, "FONTS");
+    await handlers.decide(null, a.id, a.kind);
+    assert.ok(fs.existsSync(path.join(MEDIA, "FONTS", month, "Inter.ttf")));
+  });
+
+  await t("«Оставить» — файл остаётся в Загрузках", async () => {
+    fs.writeFileSync(path.join(dirs.downloads, "keep.pdf"), "doc");
+    const a = await waitFor("ask");
+    await handlers.decide(null, a.id, "skip");
+    assert.ok(fs.existsSync(path.join(dirs.downloads, "keep.pdf")));
+  });
+
+  await t("недокачанный .crdownload не трогается", async () => {
+    fs.writeFileSync(path.join(dirs.downloads, "big.mov.crdownload"), "partial");
+    await sleep(2500);
+    assert.ok(fs.existsSync(path.join(dirs.downloads, "big.mov.crdownload")));
+  });
+
+  if (!process.env.FAKE_MAC) await t("режим «сам»: zip с паком LUT распаковался в LUTS, архив — в Корзину", async () => {
+    await handlers["mode:set"](null, "auto");
+    const work = path.join(tmp, "zipwork", "Film LUTs");
+    fs.mkdirSync(work, { recursive: true });
+    for (const n of ["a", "b"]) fs.writeFileSync(path.join(work, n + ".cube"), "LUT");
+    const zip = path.join(tmp, "Film LUTs.zip");
+    try { require("child_process").execFileSync("zip", ["-qr", zip, "Film LUTs"], { cwd: path.dirname(work) }); }
+    catch { console.log("    (zip не установлен — пропускаю)"); return; }
+    fs.renameSync(zip, path.join(dirs.downloads, "Film LUTs.zip"));
+    const d = await waitFor("done");
+    assert.strictEqual(d.entry.dest, path.join(MEDIA, "LUTS", "Film LUTs"));
+    assert.ok(fs.existsSync(path.join(d.entry.dest, "a.cube")));
+    assert.ok(fs.existsSync(path.join(HOME, ".Trash", "Film LUTs.zip")));
+  });
+
+  await t("история и настройки сохраняются на диск", async () => {
+    await sleep(500);
+    const saved = JSON.parse(fs.readFileSync(path.join(dirs.userData, "storozh-data.json"), "utf8"));
+    assert.strictEqual(saved.settings.downloads, process.env.FAKE_MAC ? "ask" : "auto");
+    assert.ok(saved.history.length >= 2);
+  });
+
+  await t("размер окна: раскрытие и сворачивание", async () => {
+    handlers["notch:resize"](null, 580, 220);
+    assert.deepStrictEqual(bounds.at(-1), { x: Math.round((1512 - 580) / 2), y: 0, width: 580, height: 220 });
+    handlers["notch:resize"](null, 0, 0);
+    assert.strictEqual(bounds.at(-1).height, IDLE_H);
+  });
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+  console.log(`\n${passed} проверок прошло${process.exitCode ? ", есть ошибки" : ""}`);
+  process.exit(process.exitCode || 0);
+})();

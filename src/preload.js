@@ -1,0 +1,18 @@
+/*!
+ * Сторож
+ * © 2026 MILAMABI. Все права защищены. Проприетарное ПО.
+ */
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
+
+contextBridge.exposeInMainWorld("api", {
+  getState: () => ipcRenderer.invoke("state:get"),
+  resize: (w, h) => ipcRenderer.send("notch:resize", w, h),
+  // пути к перетащенным файлам (в новых Electron File.path больше нет)
+  pathsOf: (files) => Array.from(files).map((f) => webUtils.getPathForFile(f)).filter(Boolean),
+  drop: (paths, kind) => ipcRenderer.invoke("drop", paths, kind || null),
+  decide: (id, choice) => ipcRenderer.invoke("decide", id, choice),
+  undo: (id) => ipcRenderer.invoke("undo", id),
+  reveal: (p) => ipcRenderer.invoke("reveal", p),
+  setMode: (mode) => ipcRenderer.invoke("mode:set", mode),
+  onEvent: (fn) => ipcRenderer.on("event", (_e, msg) => fn(msg)),
+});
