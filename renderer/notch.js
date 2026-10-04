@@ -27,6 +27,7 @@ const ICONS = {
   HDRI: "M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zm0 2a4 4 0 0 1 0 8z",
   GCODE: "M4 2h8v4H4zm-1 5h10l-1 3H4zm2 4h6v3H5z",
   PROJECT: "M2 6h12v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zm.2-1.5L13 2l.6 2.4L2.8 7z",
+  TEMP: "M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1zm0 2a5 5 0 1 1 0 10A5 5 0 0 1 8 3zm-.8 1.5v4.2l3.3 2 .8-1.2-2.6-1.6V4.5z",
   SHELF: "M2 9h12v5H2zm1 1.5v2h10v-2zM4 2h3v6H4zm4 1h3v5H8zm4-1h1.5v6H12z",
   DROP: "M7 1h2v8.2l2.6-2.6 1.4 1.4L8 13 3 8l1.4-1.4L7 9.2zM2 14h12v1.5H2z",
   WARN: "M8 1 15 14H1zm-1 5v4h2V6zm0 5v2h2v-2z",

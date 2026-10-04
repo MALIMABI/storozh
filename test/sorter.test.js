@@ -53,7 +53,7 @@ async function t(name, fn) {
 
   await t("wav на 40 с — спрашиваем SOUND или MUSIC", async () => {
     const p = await S.plan(wav("jingle.wav", 40), roots);
-    assert.deepStrictEqual(p.ask, ["SOUND", "MUSIC"]);
+    assert.deepStrictEqual(p.ask, ["SOUND", "MUSIC", "TEMP"]);
   });
 
   await t("выбор пользователя побеждает", async () => {
@@ -174,6 +174,18 @@ async function t(name, fn) {
     assert.ok(S.isPartial("Unconfirmed 551203.crdownload"));
     assert.ok(S.isPartial("clip.mov~"));
     assert.ok(!S.isPartial("Bin-macOS-AppleSilicon (2).zip"));
+  });
+
+  await t("временное: скриншоты, записи экрана и скачанное из соцсетей → MEDIA/TEMP", async () => {
+    for (const n of ["Снимок экрана 2026-10-04 в 12.00.01.png", "Screenshot 2026-10-04 at 12.00.png", "Запись экрана 2026-10-04 в 13.10.mov",
+      "ScreenRecording_10-05-2026 00-58-05_1.MP4", "RPReplay_Final1712345.MP4", "ssstik.io_1712345.mp4", "snaptik_beat.mp3"]) {
+      const p = await S.plan(mk(n), roots);
+      assert.strictEqual(p.kind, "TEMP", n);
+      assert.strictEqual(p.dest, path.join(roots.media, "TEMP", month, n));
+    }
+    assert.ok(!S.isTemp("A001_C002.MOV"));
+    assert.ok(!S.isTemp("Screenshot tutorial.pdf"), "pdf — не скриншот");
+    assert.ok(S.categories().includes("TEMP"));
   });
 
   fs.rmSync(tmp, { recursive: true, force: true });

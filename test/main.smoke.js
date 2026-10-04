@@ -173,7 +173,7 @@ async function t(name, fn) {
     const src = path.join(HOME, "Desktop", "jingle.wav"); wav(src, 40);
     await handlers.drop(null, [src], null);
     const a = lastOf("ask");
-    assert.deepStrictEqual(a.choices, ["SOUND", "MUSIC"]);
+    assert.deepStrictEqual(a.choices, ["SOUND", "MUSIC", "TEMP"]);
     await handlers.decide(null, a.id, "MUSIC");
     assert.ok(lastOf("done").entry.dest.startsWith(path.join(MEDIA, "MUSIC")));
   });

@@ -172,6 +172,24 @@ async function t(name, fn) {
     assert.ok(has("MEDIA/PLUGINS/FilmConvert_3.42_AE.pkg") && !has("MEDIA/PLUGINS/FilmConvert_3.50_AE.pkg"));
   });
 
+  await t("временное: старое — в Чистку, свежее и нужное живому проекту — нет", async () => {
+    const old = mk("MEDIA/TEMP/2026-09/snaptik_old.mp3", 2000, 30);
+    const fresh = mk("MEDIA/TEMP/2026-10/reel sound.mp3", 2000, 1);
+    const shot = mk("Desktop/Снимок экрана 2026-09-01 в 10.00.00.png", 500, 40);
+    const used = mk("MEDIA/TEMP/2026-09/used beat.mp3", 2000, 30);
+    // ctime файла не подделать — даём «давность» через опцию: всё, что тронуто раньше чем через минуту, считаем старым
+    prproj("Desktop/hot reel/hot.prproj", [used], 1);
+    const r = await C.scan({ roots: C.defaultRoots(), tempDays: -1 / 1440 });
+    const temp = r.clean.find((c) => c.id === "temp");
+    assert.ok(temp, "нет пункта «Временное»");
+    assert.ok(temp.paths.includes(old) && temp.paths.includes(shot) && temp.paths.includes(fresh));
+    assert.ok(!temp.paths.includes(used), "звук из рилса в работе не трогаем");
+    const tidyShot = r.tidy.find((x) => x.src === shot);
+    assert.strictEqual(tidyShot.kind, "TRASH");
+    const e = await C.expiredTemp(path.join(H, "MEDIA"), 3650);
+    assert.strictEqual(e.count, 0, "за 10 лет ничего не отлежалось");
+  });
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\n${passed} проверок прошло${process.exitCode ? ", есть ошибки" : ""}`);
 })();

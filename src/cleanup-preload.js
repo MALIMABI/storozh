@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld("binClean", {
   tidy: (list) => ipcRenderer.invoke("clean:tidy", list),
   undoBatch: (batch) => ipcRenderer.invoke("clean:undoBatch", batch),
   trashProjects: (roots) => ipcRenderer.invoke("clean:trashProjects", roots),
+  setTempDays: (d) => ipcRenderer.invoke("clean:tempDays", d),
   archive: (p) => ipcRenderer.invoke("clean:archive", p),
   reveal: (p) => ipcRenderer.invoke("reveal", p),
   professions: () => ipcRenderer.invoke("prof:get"),

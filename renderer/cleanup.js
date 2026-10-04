@@ -97,17 +97,26 @@ function render() {
 const CLEAN_HINT = {
   autosaves: "Последние 5 и всё за 2 недели остаются",
   unpacked: "Рядом уже лежит распакованная папка",
+  temp: "Скриншоты, записи экрана и звуки под рилс, к которым давно не прикасались; из проектов в работе — не трогаю",
   installers: "Программа уже стоит или рядом есть версия новее — скачать заново можно всегда",
   dups: "Остаётся копия, которая используется в проекте или лежит удачнее; перед удалением сверяю побайтово",
   "cache:projects": "Превью рендера и пики аудио — монтажка пересоберёт",
 };
+
+// сколько держать временное (скриншоты, звуки под рилс) — от этого зависит, когда оно попадёт в Чистку
+function tempDaysNote() {
+  const cur = (state.data.clean.find((c) => c.id === "temp") || {}).days || state.tempDays || 14;
+  return `<div class="note">Временное (MEDIA/TEMP, скриншоты, записи экрана) держу
+    <select class="inline-select" data-temp-days>${[3, 7, 14, 30].map((d) => `<option value="${d}" ${d === cur ? "selected" : ""}>${d} дн.</option>`).join("")}</select>
+    — потом предложу убрать.</div>`;
+}
 
 function renderClean(v, bar) {
   const items = state.data.clean;
   const total = items.filter((c) => state.sel.clean.has(c.id)).reduce((s, c) => s + c.size, 0);
   $("subtitle").textContent = "Кэш, автосейвы и копии — всё пересоздаётся или лежит в другом месте";
   if (!items.length) {
-    v.innerHTML = `<div class="empty"><b>Чисто ✨</b>Нечего убирать.</div>`;
+    v.innerHTML = `<div class="empty"><b>Чисто ✨</b>Нечего убирать.</div>` + tempDaysNote();
     return;
   }
   v.innerHTML = `
@@ -126,7 +135,8 @@ function renderClean(v, bar) {
           <div class="size">${human(c.size)}</div>
         </div>${det}`;
     }).join("")}</div>
-    <div class="note">Всё уходит в Корзину — пока она не очищена, любой файл можно вернуть.</div>`;
+    <div class="note">Всё уходит в Корзину — пока она не очищена, любой файл можно вернуть.</div>
+    ${tempDaysNote()}`;
   bar.hidden = false;
   bar.innerHTML = `<div class="grow">Выбрано: ${human(total)}</div>
     <button class="btn primary" id="doClean" ${!total || state.busy ? "disabled" : ""}>Убрать в Корзину</button>`;
@@ -142,8 +152,8 @@ function renderClean(v, bar) {
 /* ---------- Разбор ---------- */
 
 const TIDY_ORDER = ["FOOTAGE", "RAW", "MUSIC", "SOUND", "STEMS", "LOOPS", "MIDI", "LUTS", "PRESETS", "IMAGES", "GRAPHICS",
-  "MOCKUPS", "ICONS", "REFS", "MODELS", "TEXTURES", "HDRI", "GCODE", "FONTS", "PLUGINS", "APPS", "DOCS", "OTHER", "EMPTY", "TRASH"];
-const KIND_NAME = { DOCS: "Документы", OTHER: "Прочее", EMPTY: "Пустые папки → в Корзину", PROJECT: "Проекты", TRASH: "В Корзину" };
+  "MOCKUPS", "ICONS", "REFS", "MODELS", "TEXTURES", "HDRI", "GCODE", "FONTS", "TEMP", "PLUGINS", "APPS", "DOCS", "OTHER", "EMPTY", "TRASH"];
+const KIND_NAME = { DOCS: "Документы", OTHER: "Прочее", EMPTY: "Пустые папки → в Корзину", PROJECT: "Проекты", TRASH: "В Корзину", TEMP: "Временное — скриншоты, записи экрана, звуки под рилс" };
 const OPT_NAME = { TRASH: "В Корзину" };
 
 function renderTidy(v, bar) {
@@ -275,6 +285,7 @@ document.addEventListener("change", (e) => {
     render();
   }
   if (t.dataset.kind) { state.sel.tidy.set(t.dataset.kind, t.value); render(); }
+  if ("tempDays" in t.dataset) { state.tempDays = +t.value; bin.setTempDays(+t.value).then(() => scan()); return; }
   if (t.dataset.proj) { t.checked ? state.sel.proj.add(t.dataset.proj) : state.sel.proj.delete(t.dataset.proj); render(); }
 });
 

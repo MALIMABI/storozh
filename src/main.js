@@ -180,7 +180,9 @@ async function processPath(src, { forced = null, source = "drop" } = {}) {
       pending.set(id, { plan, zip, source });
       return send({
         type: "ask", id, name: path.basename(zip || src), kind: plan.kind,
-        dest: short(path.dirname(plan.dest)), choices: plan.ask, download: source === "downloads",
+        dest: short(path.dirname(plan.dest)), download: source === "downloads",
+        // для скачанного медиа — сразу и вариант «Временное» (под рилс, на пару дней)
+        choices: plan.ask || (source === "downloads" && ["FOOTAGE", "IMAGES", "SOUND", "MUSIC"].includes(plan.kind) ? [plan.kind, "TEMP"] : null),
         installer: plan.installer,
       });
     }
@@ -368,6 +370,9 @@ ipcMain.handle("clean:info", () => {
   return { platform: process.platform, vibrancy: false, home: os.homedir(), view: v };
 });
 
+const tempDays = () => store.state.settings.tempDays || 14;
+ipcMain.handle("clean:tempDays", (_e, d) => { store.state.settings.tempDays = [3, 7, 14, 30].includes(d) ? d : 14; store.changed(); });
+
 // Осмотр — в отдельном процессе (utilityProcess). Падение там не роняет Bin.
 let lastPhase = "";
 function scanProgress(text) {
@@ -377,7 +382,7 @@ function scanProgress(text) {
 }
 function runScan(mediaRoot) {
   const up = electron.utilityProcess;
-  if (!up) return C.scan({ onProgress: scanProgress, mediaRoot });
+  if (!up) return C.scan({ onProgress: scanProgress, mediaRoot, tempDays: tempDays() });
   return new Promise((resolve, reject) => {
     let finished = false;
     const child = up.fork(path.join(__dirname, "scan-worker.js"), [], { serviceName: "Bin — осмотр", stdio: "ignore" });
@@ -391,7 +396,7 @@ function runScan(mediaRoot) {
       log("ОШИБКА осмотр упал", { code, phase: lastPhase });
       reject(new Error(`осмотр прервался на шаге «${lastPhase || "старт"}» — подробности в журнале`));
     });
-    child.postMessage({ professions: S.profile().ids, mediaRoot });
+    child.postMessage({ professions: S.profile().ids, mediaRoot, tempDays: tempDays() });
   });
 }
 
@@ -597,13 +602,17 @@ ipcMain.handle("prof:set", (_e, ids) => {
 async function maybeRemind() {
   const st = store.state.settings;
   const now = Date.now();
-  if (st.lastRemind && now - st.lastRemind < 7 * 86400000) return;
+  if (st.lastRemind && now - st.lastRemind < 3 * 86400000) return;
   // быстро: только кэши программ, без полного осмотра
   let size = 0;
   for (const [, dir] of C.globalCaches()) size += await S.sizeOf(dir).catch(() => 0);
   st.lastRemind = now;
   store.changed();
-  if (size > 2 * 1024 ** 3) send({ type: "remind", text: `Кэш занимает ${C.human(size)}`, size });
+  const old = await C.expiredTemp(roots().media, tempDays()).catch(() => ({ count: 0, size: 0 }));
+  const parts = [];
+  if (size > 2 * 1024 ** 3) parts.push(`кэш — ${C.human(size)}`);
+  if (old.count >= 5 || old.size > 300 * 1024 ** 2) parts.push(`временное отлежалось — ${old.count} шт., ${C.human(old.size)}`);
+  if (parts.length) send({ type: "remind", text: parts.join(", ").replace(/^./, (c) => c.toUpperCase()), size });
 }
 
 /* ---------------- полка ---------------- */

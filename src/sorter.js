@@ -51,6 +51,15 @@ function defaultRoots() {
   };
 }
 
+// Временное: скриншоты, записи экрана, видео и звуки, скачанные из соцсетей под рилс.
+// Такие файлы нужны на день-два — они едут в MEDIA/TEMP, а Уборка предложит убрать их через пару недель.
+const TEMP_NAME = /^(Снимок экрана|Скриншот|Screenshot|Screen Shot|CleanShot|Запись экрана|Screen Recording|ScreenRecording|RPReplay|Simulator Screen)/i;
+const TEMP_SOURCE = /(ssstik|snaptik|savefrom|ssyoutube|tiktok|snapinsta|igram|instasave|reels?[_ -]|yt1s|y2mate|ytmp3|cobalt|savetik|musicaldown)/i;
+const TEMP_EXT = new Set([".png", ".jpg", ".jpeg", ".heic", ".gif", ".webp", ".mov", ".mp4", ".m4v", ".webm", ".mp3", ".m4a", ".wav", ".aac", ".ogg"]);
+function isTemp(name) {
+  return TEMP_EXT.has(extOf(name)) && (TEMP_NAME.test(name) || TEMP_SOURCE.test(name));
+}
+
 function kindOfExt(ext) {
   if (isProjectExt(ext)) return "PROJECT";
   return PROFILE.ext.get(ext) || "OTHER";
@@ -104,13 +113,13 @@ async function audioKind(file) {
   if (sec != null) {
     if (sec <= 30) return { kind: "SOUND" };
     if (sec >= 60) return { kind: "MUSIC" };
-    return { kind: sec > 45 ? "MUSIC" : "SOUND", ask: ["SOUND", "MUSIC"], seconds: sec };
+    return { kind: sec > 45 ? "MUSIC" : "SOUND", ask: ["SOUND", "MUSIC", "TEMP"], seconds: sec };
   }
   const size = (await fsp.stat(file)).size;
   const mb = size / 1048576;
   if (mb < 2) return { kind: "SOUND" };
   if (mb > 6) return { kind: "MUSIC" };
-  return { kind: mb > 4 ? "MUSIC" : "SOUND", ask: ["SOUND", "MUSIC"] };
+  return { kind: mb > 4 ? "MUSIC" : "SOUND", ask: ["SOUND", "MUSIC", "TEMP"] };
 }
 
 /* ---------- что это ---------- */
@@ -181,6 +190,7 @@ async function classify(p) {
     // плагин или программа — спросим, а по названию только подсветим догадку
     return { kind: Inst.guess(path.basename(p)), ask: INSTALLER_CHOICES, installer: true, isDir: st.isDirectory() };
   }
+  if (!st.isDirectory() && isTemp(path.basename(p))) return { kind: "TEMP", isDir: false };
   if (PROFILE.ext.get(ext) === "AUDIO") return { ...(await audioKind(p)), isDir: false };
   return { kind: kindOfExt(ext), isDir: st.isDirectory() };
 }
@@ -382,5 +392,5 @@ function sameDisk(a, b) {
 module.exports = {
   sameDisk, setProfessions, profile, categories, companions, isSidecar, moveWithCompanions, isProjectExt,
   defaultRoots, classify, classifyFolder, plan, destFor, unique, move, unpackZip,
-  dateAdded, audioKind, wavSeconds, isPartial, isHidden, extOf, sizeOf,
+  dateAdded, audioKind, wavSeconds, isPartial, isHidden, extOf, sizeOf, isTemp,
 };

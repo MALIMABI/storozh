@@ -163,7 +163,7 @@ const PROFESSIONS = [
 // Порядок важен: более «узкие» направления первыми (RAW у фото раньше, чем общие картинки)
 const PRIORITY = ["photo", "print3d", "audio", "motion", "design", "video"];
 const PILL_ORDER = ["FOOTAGE", "RAW", "MUSIC", "SOUND", "STEMS", "LOOPS", "MIDI", "LUTS", "PRESETS", "IMAGES", "GRAPHICS",
-  "MOCKUPS", "ICONS", "REFS", "MODELS", "TEXTURES", "HDRI", "GCODE", "FONTS", "PLUGINS", "APPS", "DOCS", "OTHER"];
+  "MOCKUPS", "ICONS", "REFS", "MODELS", "TEXTURES", "HDRI", "GCODE", "FONTS", "TEMP", "PLUGINS", "APPS", "DOCS", "OTHER"];
 
 function byId(id) { return PROFESSIONS.find((p) => p.id === id); }
 
@@ -182,7 +182,7 @@ function buildProfile(ids) {
   BASE.categories.forEach(add);
   hints.push(...BASE.hints);
   cats.add("SOUND"); cats.add("MUSIC");                   // звук и музыка нужны всем
-  ["PLUGINS", "APPS", "OTHER"].forEach((c) => cats.add(c));
+  ["TEMP", "PLUGINS", "APPS", "OTHER"].forEach((c) => cats.add(c));   // TEMP — временное (скриншоты, звуки под рилс)
   const projects = Object.assign({}, ...chosen.map((p) => p.projects || {}));
   return {
     ids: chosen.map((p) => p.id),

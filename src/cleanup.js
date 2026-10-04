@@ -399,7 +399,7 @@ async function findDuplicates(files, minSize, onProgress) {
 
 const DEFAULTS = { activeDays: 30, archiveDays: 90, keepAutosaves: 5, autosaveDays: 14, minDupMB: 5 };
 
-async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, mediaRoot } = {}, o = {}) {
+async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, mediaRoot, tempDays } = {}, o = {}) {
   const opts = { ...DEFAULTS, ...o };
   const now = Date.now();
   onProgress("Собираю список файлов…");
@@ -482,6 +482,24 @@ async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, med
   const dups = { id: "dups", label: "Дубликаты", groups: dupGroups, paths: dupGroups.flatMap((g) => g.extra),
     size: dupGroups.reduce((s, g) => s + g.size * g.extra.length, 0), count: dupGroups.length };
 
+  // временное, которое отлежалось: файлы из живых проектов не трогаем
+  onProgress("Смотрю временные файлы…");
+  const days = tempDays || o.tempDays || 14;
+  const statusOf = new Map(projects.filter((p) => !p.loose).map((p) => [p.path, p]));
+  const projOf = (pf) => [...statusOf.values()].find((p) => under(pf, p.path));
+  const tempWhy = {};
+  const tempList = [];
+  for (const f of await tempFiles(mediaRoot)) {
+    if (f.touched >= now - days * DAY) continue;
+    const users = [...(refs.paths.get(f.path) || [])].map(projOf).filter(Boolean);
+    if (users.some((p) => p.status !== "archive")) continue;          // нужен проекту, который ещё в работе
+    tempList.push(f);
+    const age = Math.floor((now - f.touched) / DAY);
+    tempWhy[f.path] = users.length ? `${age} дн., был в старом проекте «${users[0].name}»` : `${age} дн. без дела`;
+  }
+  const temps = { id: "temp", label: `Временное старше ${days} дн.`, days, paths: tempList.map((f) => f.path), why: tempWhy,
+    size: tempList.reduce((s, f) => s + f.size, 0), count: tempList.length };
+
   // старые установщики: программа уже стоит или скачана версия новее
   onProgress("Ищу старые установщики…");
   const stale = await staleInstallers(mediaRoot);
@@ -492,7 +510,9 @@ async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, med
 
   // разбор Рабочего стола и Загрузок
   onProgress("Составляю план разбора…");
-  const tidy = await planTidy(refs, mediaRoot, stale);
+  const toss = new Map(stale);
+  for (const f of tempList) toss.set(f.path, { why: `временное — ${tempWhy[f.path]}`, size: f.size });
+  const tidy = await planTidy(refs, mediaRoot, toss);
 
   // чьи файлы лежат в папке проекта: если другой проект на них ссылается, удалять папку опасно
   const real = projects.filter((p) => !p.loose);
@@ -516,7 +536,7 @@ async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, med
     usesAE: p.apps.includes("After Effects"),
   }));
 
-  return { at: now, clean: [...caches, autosaves, archives, installers, dups].filter((c) => c.size > 0), tidy, projects: list,
+  return { at: now, clean: [...caches, autosaves, temps, archives, installers, dups].filter((c) => c.size > 0), tidy, projects: list,
     refs: { paths: [...refs.paths.keys()] } };
 }
 
@@ -566,6 +586,40 @@ async function planTidy(refs, mediaRoot, stale = new Map()) {
     }
   }
   return items;
+}
+
+/* ---------- временное ---------- */
+
+// Временные файлы: всё в MEDIA/TEMP и скриншоты/записи экрана, забытые на Рабочем столе и в Загрузках.
+// Возраст — с последнего касания: перенос в TEMP тоже считается (ctime меняется при переносе).
+async function tempFiles(mediaRoot) {
+  const h = home();
+  const media = mediaRoot || path.join(h, "MEDIA");
+  const out = [];
+  const visit = async (dir, depth, onlyTemp) => {
+    let entries = [];
+    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (S.isHidden(e.name) || S.isPartial(e.name)) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { if (depth > 0) await visit(full, depth - 1, onlyTemp); continue; }
+      if (!e.isFile() || (onlyTemp && !S.isTemp(e.name))) continue;
+      let st;
+      try { st = await fsp.stat(full); } catch { continue; }
+      out.push({ path: full, size: st.size, touched: Math.max(st.mtimeMs, st.ctimeMs) });
+    }
+  };
+  await visit(path.join(media, "TEMP"), 3, false);
+  await visit(path.join(h, "Desktop"), 0, true);
+  await visit(path.join(h, "Downloads"), 0, true);
+  return out;
+}
+
+// Быстро, без чтения проектов: сколько временного отлежалось (для напоминания в чёлке)
+async function expiredTemp(mediaRoot, days = 14) {
+  const edge = Date.now() - days * DAY;
+  const list = (await tempFiles(mediaRoot)).filter((f) => f.touched < edge);
+  return { count: list.length, size: list.reduce((s, f) => s + f.size, 0) };
 }
 
 /* ---------- старые установщики ---------- */
@@ -699,5 +753,5 @@ function human(n) {
 
 module.exports = {
   scan, collect, findProjects, analyzeProject, projectRefs, findDuplicates, sameContent, planTidy,
-  archiveProject, globalCaches, defaultRoots, human, DEFAULTS, catalogRoots, readProjectText, staleInstallers,
+  archiveProject, globalCaches, defaultRoots, human, DEFAULTS, catalogRoots, readProjectText, staleInstallers, tempFiles, expiredTemp,
 };
