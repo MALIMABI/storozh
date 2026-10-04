@@ -7,7 +7,7 @@ const path = require("path");
 const vm = require("vm");
 
 // каждое окно и имя, которое кладёт его preload
-for (const [file, bridge] of [["notch.js", "api"], ["cleanup.js", "binClean"]]) {
+for (const [file, bridge] of [["notch.js", "api"], ["cleanup.js", "binClean"], ["setup.js", "binClean"]]) {
   const code = fs.readFileSync(path.join(__dirname, "..", "renderer", file), "utf8");
   const ctx = vm.createContext({});
   // как делает contextBridge: свойство на самом глобальном объекте окна, неизменяемое
@@ -21,4 +21,4 @@ for (const [file, bridge] of [["notch.js", "api"], ["cleanup.js", "binClean"]]) 
   }
   console.log(`  ✓ ${file} загружается рядом с мостиком preload`);
 }
-console.log("\n2 проверок прошло");
+console.log("\n3 проверок прошло");

@@ -20,6 +20,12 @@ const ICONS = {
   OTHER: "M8 1 14.5 4.5v7L8 15l-6.5-3.5v-7zm0 2.2L4 5.4 8 7.6l4-2.2z",
   PLUGINS: "M6 1h4v3h2a1 1 0 0 1 1 1v2h-1.5a1.5 1.5 0 0 0 0 3H13v2a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-2h1.5a1.5 1.5 0 0 0 0-3H3V5a1 1 0 0 1 1-1h2z",
   APPS: "M2 2h5v5H2zm7 0h5v5H9zM2 9h5v5H2zm7 0h5v5H9z",
+  RAW: "M2 5h3l1.2-2h3.6L11 5h3v8H2zm6 2a2.3 2.3 0 1 0 0 4.6A2.3 2.3 0 0 0 8 7z",
+  MIDI: "M2 3h12v10H2zm2 0v6h1.5V3zm3.2 0v6h1.6V3zm3.3 0v6H12V3z",
+  MODELS: "M8 1 14.5 4.5v7L8 15l-6.5-3.5v-7zM3 5.3v5.4L7.3 13V7.6zm10 0L8.7 7.6V13L13 10.7z",
+  TEXTURES: "M2 2h5v5H2zm7 0h5v5H9zM2 9h5v5H2zm7 0h5v5H9z",
+  HDRI: "M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zm0 2a4 4 0 0 1 0 8z",
+  GCODE: "M4 2h8v4H4zm-1 5h10l-1 3H4zm2 4h6v3H5z",
   PROJECT: "M2 6h12v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zm.2-1.5L13 2l.6 2.4L2.8 7z",
   DROP: "M7 1h2v8.2l2.6-2.6 1.4 1.4L8 13 3 8l1.4-1.4L7 9.2zM2 14h12v1.5H2z",
   WARN: "M8 1 15 14H1zm-1 5v4h2V6zm0 5v2h2v-2z",
@@ -269,6 +275,7 @@ bridge.onEvent((m) => {
   if (m.type === "error") return showNote(m.text, true);
   if (m.type === "undone") return showNote(m.text, false);
   if (m.type === "mode" && st) st.settings.downloads = m.mode;
+  if (m.type === "profile" && st) st.categories = m.categories;
   if (m.type === "peek") { showHover(); hideLater(6000); return; }
   if (m.type === "remind") {
     if (mode !== "idle") return;

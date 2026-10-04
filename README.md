@@ -27,6 +27,23 @@
 - **Zip** распаковываю сам: пак LUT'ов из архива уедет в LUTS папкой, архив — в Корзину.
 - Всё то же есть в меню в строке меню (значок лотка со стрелкой).
 
+## Направления
+
+При первом запуске Bin спрашивает «Чем занимаешься?» (меню → «Направления…» — поменять):
+
+| Направление | Папки в MEDIA | Кэш в Чистке | Проекты |
+|---|---|---|---|
+| Видео | FOOTAGE · LUTS · PRESETS | Premiere, AE, DaVinci, CapCut | .prproj .aep .drp |
+| Фото | RAW · PRESETS · LUTS | превью Lightroom, Camera Raw | каталог Lightroom, сессия Capture One |
+| Дизайн | GRAPHICS · MOCKUPS · ICONS · REFS | Figma | — |
+| Моушн и 3D | MODELS · TEXTURES · HDRI | Redshift, AE | .c4d .blend .hip .ma .max |
+| Звук и музыка | SOUND · STEMS · LOOPS · MIDI · PRESETS | — | .als .logicx .flp .ptx .rpp |
+| 3D-печать | MODELS · GCODE | — | .f3d |
+
+Для фото: RAW едет вместе со своими `.xmp`/`.aae`; папки, подключённые к каталогам
+Lightroom и Capture One, Bin не трогает; Smart Previews не чистит (они нужны для работы без дисков).
+Проекты любых программ Bin узнаёт всегда, даже если направление не выбрано, — и не растаскивает.
+
 ## Уборка
 
 Меню → **Уборка…** (или кнопка «Уборка» в чёлке). Окно с тремя разделами:
@@ -74,6 +91,8 @@ FAKE_MAC=1 node test/main.smoke.js
 ## Устройство
 
 - `src/installers.js` — догадка «плагин или программа» по названию.
+- `src/professions.js` — направления: папки, форматы, кэши, каталоги.
+- `renderer/setup.*` — окно «Чем занимаешься?».
 - `src/cleanup.js` — движок Уборки (тот же, что у скрипта `disk_guard_scan.py`, на JS).
 - `renderer/cleanup.*` — окно Уборки.
 - `src/sorter.js` — что это за файл и куда его класть (правила те же, что у скрипта

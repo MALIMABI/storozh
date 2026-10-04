@@ -140,7 +140,8 @@ function renderClean(v, bar) {
 
 /* ---------- Разбор ---------- */
 
-const TIDY_ORDER = ["FOOTAGE", "MUSIC", "SOUND", "LUTS", "PRESETS", "IMAGES", "GRAPHICS", "FONTS", "PLUGINS", "APPS", "DOCS", "OTHER", "EMPTY"];
+const TIDY_ORDER = ["FOOTAGE", "RAW", "MUSIC", "SOUND", "STEMS", "LOOPS", "MIDI", "LUTS", "PRESETS", "IMAGES", "GRAPHICS",
+  "MOCKUPS", "ICONS", "REFS", "MODELS", "TEXTURES", "HDRI", "GCODE", "FONTS", "PLUGINS", "APPS", "DOCS", "OTHER", "EMPTY"];
 const KIND_NAME = { DOCS: "Документы", OTHER: "Прочее", EMPTY: "Пустые папки → в Корзину", PROJECT: "Проекты" };
 
 function renderTidy(v, bar) {

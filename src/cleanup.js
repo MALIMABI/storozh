@@ -22,7 +22,8 @@ const isWin = process.platform === "win32";
 const DAY = 86400000;
 const MB = 1048576;
 
-const PROJECT_EXT = { ".prproj": "Premiere", ".aep": "After Effects", ".drp": "DaVinci" };
+// форматы проектов — из выбранных направлений (см. professions.js)
+const projectExt = () => S.profile().projects;
 const GENERIC_PARENT = new Set(["project", "projects", "проект", "проекты", "premiere", "prproj", "pr",
   "ae", "after effects", "aftereffects", "resolve", "davinci", "edit", "монтаж"]);
 const AUTOSAVE_DIRS = new Set(["Adobe Premiere Pro Auto-Save", "Adobe After Effects Auto-Save"]);
@@ -36,26 +37,13 @@ function home() { return os.homedir(); }
 
 function defaultRoots() {
   const h = home();
-  const roots = ["PROJECTS", "Movies", "Videos", "Desktop", "Documents", "Downloads"]
+  const roots = ["PROJECTS", "Movies", "Videos", "Pictures", "Music", "Desktop", "Documents", "Downloads"]
     .map((d) => path.join(h, d)).filter((d) => fs.existsSync(d));
   return roots;
 }
 
 function globalCaches() {
-  const h = home();
-  const list = isWin ? [
-    ["Premiere — Media Cache", path.join(process.env.APPDATA || "", "Adobe", "Common", "Media Cache Files"), "Premiere"],
-    ["Premiere — Media Cache (база)", path.join(process.env.APPDATA || "", "Adobe", "Common", "Media Cache"), "Premiere"],
-    ["After Effects — дисковый кэш", path.join(process.env.LOCALAPPDATA || "", "Temp", "Adobe", "After Effects", "Disk Cache"), "After Effects"],
-    ["CapCut — кэш", path.join(process.env.LOCALAPPDATA || "", "CapCut", "User Data", "Cache"), "CapCut"],
-  ] : [
-    ["Premiere — Media Cache", path.join(h, "Library/Application Support/Adobe/Common/Media Cache Files"), "Premiere"],
-    ["Premiere — Media Cache (база)", path.join(h, "Library/Application Support/Adobe/Common/Media Cache"), "Premiere"],
-    ["After Effects — дисковый кэш", path.join(h, "Library/Caches/Adobe/After Effects"), "After Effects"],
-    ["DaVinci — CacheClip", path.join(h, "Movies/CacheClip"), "DaVinci"],
-    ["CapCut — кэш", path.join(h, "Movies/CapCut/User Data/Cache"), "CapCut"],
-  ];
-  return list.filter(([, p]) => p && fs.existsSync(p));
+  return S.profile().caches().filter(([, p]) => p && fs.existsSync(p));
 }
 
 function excluded() {
@@ -74,8 +62,10 @@ const skipDirName = (n) => n.startsWith(".") || SKIP_SUFFIX.some((s) => n.toLowe
 /* ---------- обход файлов ---------- */
 
 // Один проход по всем папкам: файлы с размером и датой. Служебное пропускаем.
-async function collect(roots, onProgress, signal) {
+async function collect(roots, onProgress, signal, found = { innerCaches: [] }) {
   const files = [];
+  const prof = S.profile();
+  const packages = new Set(Object.keys(prof.projects).concat(prof.packages));
   const seen = new Set();
   const ex = excluded();
   for (const base of roots) {
@@ -91,6 +81,17 @@ async function collect(roots, onProgress, signal) {
         const full = path.join(dir, e.name);
         if (e.isSymbolicLink()) continue;
         if (e.isDirectory()) {
+          // кэш внутри папок (превью каталога Lightroom) — в Чистку, внутрь не идём
+          const ic = prof.innerCaches.find((c) => e.name.endsWith(c.suffix) && !e.name.endsWith(c.not));
+          if (ic) { found.innerCaches.push({ ...ic, path: full }); continue; }
+          // проект-пакет (Logic .logicx, каталог Capture One, библиотека Final Cut) — это один «файл»
+          const pext = path.extname(e.name).toLowerCase();
+          if (packages.has(pext)) {
+            let st;
+            try { st = await fsp.stat(full); } catch { continue; }
+            files.push({ path: full, size: 0, mtime: st.mtimeMs, base, pkg: true });
+            continue;
+          }
           if (skipDirName(e.name) || ex.has(full) || AUTOSAVE_DIRS.has(e.name) || CACHE_DIRS.has(e.name) || PROXY_DIRS.has(e.name)) continue;
           stack.push(full);
         } else if (e.isFile() && !e.name.startsWith(".")) {
@@ -113,11 +114,12 @@ function findProjects(files, roots) {
   const cand = new Map();
   for (const f of files) {
     const ext = path.extname(f.path).toLowerCase();
-    if (!PROJECT_EXT[ext] || path.basename(f.path).startsWith("._")) continue;
+    const PROJECT_EXT = projectExt();
+    if (!PROJECT_EXT[ext] && !(f.pkg && PACKAGE_APP[ext]) || path.basename(f.path).startsWith("._")) continue;
     let root = path.dirname(f.path);
     if (GENERIC_PARENT.has(path.basename(root).toLowerCase()) && root !== f.base) root = path.dirname(root);
     const c = cand.get(root) || { apps: new Set(), files: [] };
-    c.apps.add(PROJECT_EXT[ext]);
+    c.apps.add(PROJECT_EXT[ext] || PACKAGE_APP[ext]);
     c.files.push(f.path);
     cand.set(root, c);
   }
@@ -164,7 +166,7 @@ async function analyzeProject(root, loose, opts) {
       try { st = await fsp.stat(full); } catch { continue; }
       const ext = path.extname(e.name).toLowerCase();
       if (CACHE_EXT.has(ext)) { res.cache += st.size; res.cachePaths.push(full); continue; }
-      if (loose && !PROJECT_EXT[ext]) continue;
+      if (loose && !projectExt()[ext]) continue;
       res.live += st.size;
       if (st.mtimeMs > now + DAY) continue;                 // дата из будущего — сбитые часы камеры
       if (st.mtimeMs > res.latest) { res.latest = st.mtimeMs; res.latestFile = path.relative(root, full); }
@@ -198,6 +200,8 @@ async function listFiles(dir) {
 
 /* ---------- какие файлы используются в проектах ---------- */
 
+const PACKAGE_APP = { ".logicx": "Logic", ".band": "GarageBand", ".cocatalog": "Capture One", ".fcpbundle": "Final Cut" };
+
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // абсолютные пути к файлам: /Users/…, /Volumes/…, C:\…, плюс домашняя папка, где бы она ни была
 function pathRe() {
@@ -205,17 +209,27 @@ function pathRe() {
 }
 const unescapeXml = (s) => s.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'" }[e]));
 
+const MAX_READ = 300 * MB;
+
+async function readProjectText(pf) {
+  let st;
+  try { st = await fsp.stat(pf); } catch { return ""; }
+  if (st.isDirectory()) return "";                         // пакеты (Logic) — внутрь не читаем
+  if (st.size > MAX_READ) return "";
+  let data;
+  try { data = await fsp.readFile(pf); } catch { return ""; }
+  if (data[0] === 0x1f && data[1] === 0x8b) { try { data = zlib.gunzipSync(data); } catch { /* не gzip */ } }
+  // пути бывают и в UTF-8 (Premiere, Ableton, After Effects), и в UTF-16 (Cinema 4D, FL Studio)
+  return data.toString("utf8") + "\n" + data.toString("utf16le");
+}
+
 async function projectRefs(projectFiles) {
   const paths = new Map();
   const names = new Map();
+  const re = pathRe();
   for (const pf of projectFiles) {
-    let data;
-    try {
-      data = await fsp.readFile(pf);
-      if (pf.toLowerCase().endsWith(".prproj") && data[0] === 0x1f && data[1] === 0x8b) data = zlib.gunzipSync(data);
-    } catch { continue; }
-    const text = data.toString("utf8");
-    for (const m of text.matchAll(pathRe())) {
+    const text = await readProjectText(pf);
+    for (const m of text.matchAll(re)) {
       const ref = unescapeXml(m[1]);
       if (!paths.has(ref)) paths.set(ref, new Set());
       paths.get(ref).add(pf);
@@ -225,6 +239,70 @@ async function projectRefs(projectFiles) {
     }
   }
   return { paths, names };
+}
+
+// Каталоги Lightroom и Capture One помнят папки с фото: «корень» (абсолютный путь)
+// и папки относительно него. Базы большие — читаем потоком. Возвращаем:
+//   abs — абсолютные папки, rel — относительные пути (wedding/, 2025/shoot/…)
+const dirRe = () => new RegExp(`((?:\\/(?:Users|Volumes)\\/|[A-Za-z]:[\\\\/]|${escRe(home() + path.sep)})[^\\x00-\\x1f"<>|]{1,400}?[\\\\/])(?=[\\x00-\\x1f]|$)`, "g");
+const REL_RE = /(?:^|[\x00-\x1f])([^\x00-\x1f\/\\"<>|:]{1,200}(?:\/[^\x00-\x1f\/\\"<>|:]{1,200}){0,8}\/)(?=[\x00-\x1f]|$)/g;
+async function catalogRoots(catalogFiles) {
+  const abs = new Map();
+  const rel = new Set();
+  for (const file of catalogFiles) {
+    let fh;
+    try {
+      fh = await fsp.open(file, "r");
+      const size = (await fh.stat()).size;
+      const chunk = Buffer.alloc(8 * MB);
+      let tail = "";
+      for (let pos = 0; pos < size; pos += chunk.length) {
+        const { bytesRead } = await fh.read(chunk, 0, chunk.length, pos);
+        const text = tail + chunk.subarray(0, bytesRead).toString("utf8");
+        for (const m of text.matchAll(dirRe())) {
+          let dir = m[1].replace(/[\\/]+$/, "");
+          if (path.sep === "\\") dir = dir.replace(/\//g, "\\");
+          if (dir.length > 3) abs.set(dir, file);
+        }
+        if (rel.size < 200000) for (const m of text.matchAll(REL_RE)) rel.add(m[1].replace(/\/$/, ""));
+        tail = text.slice(-2048);
+      }
+    } catch { /* каталог занят или повреждён — пропускаем */ } finally { if (fh) await fh.close(); }
+  }
+  return { abs, rel };
+}
+
+// Какие папки на Рабочем столе и в Загрузках нельзя трогать из-за каталогов
+function protectedByCatalogs(cat, bases) {
+  const out = new Map();                                  // папка → файл каталога
+  const loose = new Map();                                // корень каталога = сама папка Загрузок/Стола
+  if (!cat) return { dirs: out, loose };
+  const tops = new Map(bases.map((b) => { try { return [b, new Set(fs.readdirSync(b))]; } catch { return [b, new Set()]; } }));
+  for (const [root, file] of cat.abs) {
+    const base = bases.find((b) => under(b, root));       // корень выше или равен Загрузкам/Столу
+    if (!base) { out.set(root, file); continue; }
+    if (root === base) loose.set(base, file);
+    for (const r of cat.rel) {
+      const d = path.join(root, ...r.split("/"));
+      if (!under(d, base) || d === base) continue;
+      const first = path.relative(base, d).split(path.sep)[0];
+      if (tops.get(base).has(first) && fs.existsSync(d)) out.set(d, file);
+    }
+  }
+  return { dirs: out, loose };
+}
+
+async function findCatalogFiles(files) {
+  const exts = S.profile().catalogs;
+  if (!exts.length) return [];
+  const out = files.filter((f) => !f.pkg && exts.includes(path.extname(f.path).toLowerCase())).map((f) => f.path);
+  // Capture One: база лежит внутри пакета .cocatalog
+  for (const f of files.filter((x) => x.pkg && x.path.toLowerCase().endsWith(".cocatalog"))) {
+    try {
+      for (const n of await fsp.readdir(f.path)) if (n.toLowerCase().endsWith(".cocatalogdb")) out.push(path.join(f.path, n));
+    } catch { /* ок */ }
+  }
+  return out;
 }
 
 /* ---------- дубликаты ---------- */
@@ -286,7 +364,8 @@ async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, med
   const opts = { ...DEFAULTS, ...o };
   const now = Date.now();
   onProgress("Собираю список файлов…");
-  const files = await collect(roots, onProgress, signal);
+  const found0 = { innerCaches: [] };
+  const files = await collect(roots, onProgress, signal, found0);
 
   onProgress("Ищу проекты…");
   const found = findProjects(files, roots);
@@ -302,6 +381,9 @@ async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, med
 
   onProgress("Читаю, какие файлы используются в проектах…");
   const refs = await projectRefs(projects.flatMap((p) => p.projectFiles));
+  const catalogs = await findCatalogFiles(files);
+  if (catalogs.length) onProgress("Читаю каталоги Lightroom / Capture One…");
+  refs.catalogRoots = await catalogRoots(catalogs);
   const used = (p) => refs.paths.has(p) || refs.names.has(path.basename(p).toLowerCase());
 
   // кэши программ
@@ -312,6 +394,15 @@ async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, med
     const size = await sumSizes(inner);
     if (size) caches.push({ id: "cache:" + label, label, app, paths: inner, size });
   }
+  // кэш внутри папок: превью каталогов Lightroom
+  const byLabel = new Map();
+  for (const ic of found0.innerCaches) {
+    const c = byLabel.get(ic.label) || { id: "cache:" + ic.label, label: ic.label, app: ic.app, paths: [], size: 0 };
+    c.paths.push(ic.path);
+    c.size += await S.sizeOf(ic.path).catch(() => 0);
+    byLabel.set(ic.label, c);
+  }
+  caches.push(...byLabel.values());
   const projCache = projects.flatMap((p) => p.cachePaths);
   const projCacheSize = projects.reduce((s, p) => s + p.cache, 0);
   if (projCacheSize) caches.push({ id: "cache:projects", label: "Кэш превью в проектах", app: "Premiere", paths: projCache, size: projCacheSize });
@@ -380,16 +471,21 @@ async function planTidy(refs, mediaRoot) {
   const items = [];
   const now = Date.now();
   const refList = [...refs.paths.keys()];
+  const bases = [path.join(h, "Desktop"), path.join(h, "Downloads")];
+  const prot = protectedByCatalogs(refs.catalogRoots, bases);
   for (const base of [path.join(h, "Desktop"), path.join(h, "Downloads")]) {
     let names;
     try { names = await fsp.readdir(base); } catch { continue; }
     for (const name of names) {
       if (S.isHidden(name) || S.isPartial(name)) continue;
+      if (S.isSidecar(path.join(base, name))) continue;           // .xmp и т.п. едут вместе со своим файлом
       const src = path.join(base, name);
       let st;
       try { st = await fsp.lstat(src); } catch { continue; }
       if (st.isSymbolicLink() || (st.isFile() && now - st.mtimeMs < 10 * 60000)) continue;   // файл мог ещё качаться
       const usedInside = refs.paths.has(src) || (st.isDirectory() && refList.some((r) => under(r, src)));
+      const cat = [...prot.dirs.keys()].find((r) => under(src, r) || under(r, src))
+        || (prot.loose.has(base) && st.isFile() && ["RAW", "IMAGES"].includes(S.profile().ext.get(path.extname(name).toLowerCase())) ? base : null);
       let plan;
       try { plan = await S.plan(src, roots); } catch { continue; }
       if (plan.kind === "PROJECT") {
@@ -398,7 +494,8 @@ async function planTidy(refs, mediaRoot) {
       }
       items.push({
         src, name, kind: plan.kind, dest: plan.dest, isDir: plan.isDir, choices: plan.ask, size: await S.sizeOf(src),
-        skip: usedInside ? "используется в проекте — перенос сломает ссылки" : plan.kind === "EMPTY" ? null : null,
+        skip: usedInside ? "используется в проекте — перенос сломает ссылки"
+          : cat ? `в каталоге ${/cocatalog/i.test(prot.dirs.get(cat) || prot.loose.get(cat) || "") ? "Capture One" : "Lightroom"} — перенос сломает каталог` : null,
         empty: plan.kind === "EMPTY",
       });
     }
@@ -463,5 +560,5 @@ function human(n) {
 
 module.exports = {
   scan, collect, findProjects, analyzeProject, projectRefs, findDuplicates, sameContent, planTidy,
-  archiveProject, globalCaches, defaultRoots, human, DEFAULTS, PROJECT_EXT,
+  archiveProject, globalCaches, defaultRoots, human, DEFAULTS, catalogRoots, readProjectText,
 };

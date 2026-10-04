@@ -13,5 +13,7 @@ contextBridge.exposeInMainWorld("binClean", {
   undoBatch: (batch) => ipcRenderer.invoke("clean:undoBatch", batch),
   archive: (p) => ipcRenderer.invoke("clean:archive", p),
   reveal: (p) => ipcRenderer.invoke("reveal", p),
+  professions: () => ipcRenderer.invoke("prof:get"),
+  setProfessions: (ids) => ipcRenderer.invoke("prof:set", ids),
   onProgress: (fn) => ipcRenderer.on("clean:progress", (_e, text) => fn(text)),
 });

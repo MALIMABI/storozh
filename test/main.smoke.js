@@ -27,7 +27,7 @@ const fakeElectron = {
     getPath: (n) => dirs[n],
     isPackaged: false,
     getVersion: () => "test",
-    dock: { hide() {} },
+    dock: { hide() {}, show() {} },
     on() {}, quit() {}, setLoginItemSettings() {},
   },
   BrowserWindow: class {
@@ -40,6 +40,7 @@ const fakeElectron = {
       };
     }
     getBounds() { return bounds.at(-1); }
+    close() {} show() {} focus() {} executeJavaScript() { return Promise.resolve(); }
     setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {} loadFile() {}
     once(_e, cb) { setTimeout(cb, 5); } on() {} showInactive() {}
     setBounds(b) { bounds.push(b); }
@@ -249,6 +250,16 @@ async function t(name, fn) {
     const r3 = await handlers["clean:undoBatch"](null, r2.batch);
     assert.strictEqual(r3.back, 1);
     assert.ok(fs.existsSync(path.join(HOME, "Desktop", "old_clip.mp4")));
+  });
+
+  await t("первый запуск: спрашиваем направления; выбор меняет пилюли", async () => {
+    const info = await handlers["prof:get"]();
+    assert.strictEqual(info.all.length, 6);
+    assert.strictEqual(info.chosen, null);
+    await handlers["prof:set"](null, ["video", "photo"]);
+    const st = await handlers["state:get"]();
+    assert.ok(st.categories.includes("RAW") && st.categories.includes("LUTS"));
+    assert.ok(events.some((e) => e.type === "profile"));
   });
 
   await t("журнал пишется: экран, показ окна, раскрытие", async () => {

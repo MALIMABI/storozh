@@ -12,6 +12,7 @@ const path = require("path");
 const S = require("./sorter");
 const { Store } = require("./store");
 const C = require("./cleanup");
+const Prof = require("./professions");
 
 const isMac = process.platform === "darwin";
 
@@ -185,9 +186,9 @@ async function processPath(src, { forced = null, source = "drop" } = {}) {
 }
 
 async function execute(plan, zip) {
-  const dest = await S.move(plan.src, plan.dest);
+  const { dest, companions } = await S.moveWithCompanions(plan.src, plan.dest);
   if (zip) { try { await shell.trashItem(zip); } catch { /* архив можно удалить и вручную */ } }
-  const entry = { id: newId(), from: plan.src, dest, kind: plan.kind, zip, at: Date.now() };
+  const entry = { id: newId(), from: plan.src, dest, kind: plan.kind, zip, at: Date.now(), companions };
   store.addHistory(entry);
   updateTray();
   send({ type: "done", entry: { ...entry, name: path.basename(dest), where: short(path.dirname(dest)) } });
@@ -227,6 +228,7 @@ async function undo(id) {
     if (!fs.existsSync(e.dest)) throw new Error("файла уже нет на новом месте");
     const back = fs.existsSync(e.from) ? await S.unique(e.from) : e.from;
     await S.move(e.dest, back);
+    for (const c of e.companions || []) if (fs.existsSync(c.dest) && !fs.existsSync(c.from)) await S.move(c.dest, c.from);
     h.splice(i, 1);
     store.changed();
     updateTray();
@@ -303,20 +305,19 @@ let cleanWin = null;
 let lastScan = null;              // результат последнего осмотра — по нему выполняем действия
 let scanning = null;
 
-// Открыты ли сейчас программы, чьи кэши мы чистим
-const APP_PROC = isMac ? {
-  "Premiere": /\/Adobe Premiere Pro[^/]*\.app\/Contents\/MacOS\//,
-  "After Effects": /\/Adobe After Effects[^/]*\.app\/Contents\/MacOS\//,
-  "DaVinci": /\/DaVinci Resolve[^/]*\.app\/Contents\/MacOS\//,
-  "CapCut": /\/CapCut[^/]*\.app\/Contents\/MacOS\//,
-} : { "Premiere": /Adobe Premiere Pro\.exe/i, "After Effects": /AfterFX\.exe/i, "DaVinci": /Resolve\.exe/i, "CapCut": /CapCut\.exe/i };
-
+// Открыты ли сейчас программы, чьи кэши мы чистим (список — из выбранных направлений)
+const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function runningApps() {
+  const apps = S.profile().apps;
   return new Promise((resolve) => {
     const [cmd, args] = process.platform === "win32" ? ["tasklist", ["/fo", "csv", "/nh"]] : ["ps", ["-axo", "command"]];
     execFile(cmd, args, { maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (err, out) => {
       const res = {};
-      for (const [app, re] of Object.entries(APP_PROC)) res[app] = !err && re.test(String(out));
+      for (const [app, names] of Object.entries(apps)) {
+        const re = process.platform === "win32" ? new RegExp(escRe(names.win), "i")
+          : new RegExp(`/${escRe(names.mac)}[^/]*\\.app/Contents/MacOS/`);
+        res[app] = !err && re.test(String(out));
+      }
       resolve(res);
     });
   });
@@ -426,8 +427,8 @@ ipcMain.handle("clean:tidy", async (_e, list) => {
       progress(`Раскладываю ${item.name}…`);
       if (item.empty) { await shell.trashItem(src); moved++; continue; }
       const plan = await S.plan(src, roots(), kind !== item.kind ? kind : null);
-      const dest = await S.move(src, plan.dest);
-      store.addHistory({ id: newId(), batch, from: src, dest, kind: plan.kind, at: Date.now() });
+      const { dest, companions } = await S.moveWithCompanions(src, plan.dest);
+      store.addHistory({ id: newId(), batch, from: src, dest, kind: plan.kind, at: Date.now(), companions });
       moved++;
     } catch (e) {
       log("ОШИБКА разбора", src, e.message);
@@ -446,6 +447,7 @@ ipcMain.handle("clean:undoBatch", async (_e, batch) => {
     try {
       if (!fs.existsSync(e.dest)) continue;
       await S.move(e.dest, fs.existsSync(e.from) ? await S.unique(e.from) : e.from);
+      for (const c of e.companions || []) if (fs.existsSync(c.dest) && !fs.existsSync(c.from)) await S.move(c.dest, c.from);
       h.splice(h.indexOf(e), 1);
       back++;
     } catch (err) { log("ОШИБКА отмены", err.message); }
@@ -478,6 +480,51 @@ ipcMain.handle("clean:archive", async (_e, root) => {
     log("ОШИБКА архива", root, e.message);
     return { error: e.message };
   }
+});
+
+/* ---------------- «Чем занимаешься?» ---------------- */
+
+let setupWin = null;
+function openSetup() {
+  if (setupWin && !setupWin.isDestroyed()) { setupWin.show(); setupWin.focus(); return; }
+  setupWin = new BrowserWindow({
+    width: 760, height: 540, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    show: false, title: "Bin — Чем занимаешься?",
+    ...(isMac
+      ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 }, vibrancy: "under-window", visualEffectState: "active", backgroundColor: "#00000000" }
+      : { backgroundColor: "#1c1c1e" }),
+    webPreferences: { preload: path.join(__dirname, "cleanup-preload.js"), contextIsolation: true, sandbox: false, nodeIntegration: false },
+  });
+  setupWin.webContents.on("console-message", (_e, level, message, line, source) => { if (level >= 2) log("настройка:", { message, line, source: path.basename(source || "") }); });
+  setupWin.loadFile(path.join(__dirname, "..", "renderer", "setup.html"));
+  setupWin.once("ready-to-show", () => { if (isMac && app.dock) app.dock.show(); setupWin.show(); });
+  setupWin.on("closed", () => {
+    setupWin = null;
+    if (isMac && app.dock && !(cleanWin && !cleanWin.isDestroyed())) app.dock.hide();
+  });
+}
+
+function applyProfessions(ids) {
+  S.setProfessions(ids);
+  store.state.settings.professions = S.profile().ids;
+  store.changed();
+  send({ type: "profile", categories: S.categories() });
+  updateTray();
+}
+
+ipcMain.handle("prof:get", () => ({
+  all: Prof.PROFESSIONS.map((p) => ({
+    id: p.id, name: p.name, desc: p.desc, example: p.example,
+    caches: p.caches().map(([label]) => label), projects: [...new Set(Object.values(p.projects || {}))],
+  })),
+  chosen: store.state.settings.professions || null,
+  vibrancy: isMac, platform: process.platform,
+}));
+ipcMain.handle("prof:set", (_e, ids) => {
+  applyProfessions(ids);
+  log("направления", S.profile().ids);
+  if (setupWin && !setupWin.isDestroyed()) setupWin.close();
+  return S.profile().ids;
 });
 
 /* ---------------- напоминание раз в неделю ---------------- */
@@ -519,6 +566,7 @@ function updateTray() {
   }));
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Уборка…", click: () => openCleanup() },
+    { label: `Направления: ${S.profile().ids.map((id) => Prof.byId(id).name).join(", ")}…`, click: () => openSetup() },
     { label: "Показать чёлку", click: () => send({ type: "peek" }) },
     { type: "separator" },
     { label: "Новые файлы в Загрузках", enabled: false },
@@ -559,7 +607,7 @@ ipcMain.handle("state:get", () => ({
   history: store.state.history.slice(0, 5).map((e) => ({
     ...e, name: path.basename(e.dest), where: short(path.dirname(e.dest)),
   })),
-  categories: S.CATEGORIES,
+  categories: S.categories(),
   idle: idleSize(),
   hasNotch: geometry().hasNotch,
   platform: process.platform,
@@ -579,10 +627,12 @@ ipcMain.handle("cleanup:open", (_e, view) => openCleanup(view));
 app.whenReady().then(() => {
   if (isMac && app.dock) app.dock.hide();     // живём в чёлке и трее, без иконки в Доке
   store = new Store(app.getPath("userData"));
+  S.setProfessions(store.state.settings.professions || ["video"]);
   applyLogin();
   createTray();
   createNotch();
   startWatcher();
+  if (!store.state.settings.professions) setTimeout(openSetup, 1200);   // первый запуск — спросим, чем занимаешься
   screen.on("display-metrics-changed", () => notch && place(current.w, current.h));
   screen.on("display-added", () => notch && place(idleSize().w, idleSize().h));
   screen.on("display-removed", () => notch && place(idleSize().w, idleSize().h));

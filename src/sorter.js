@@ -20,33 +20,23 @@ const Inst = require("./installers");
 const isMac = process.platform === "darwin";
 const isWin = process.platform === "win32";
 
-const EXT = {
-  FOOTAGE: [".mov", ".mp4", ".m4v", ".mxf", ".avi", ".mkv", ".braw", ".r3d", ".mts", ".insv", ".lrv", ".webm"],
-  AUDIO: [".wav", ".mp3", ".aif", ".aiff", ".m4a", ".flac", ".ogg", ".caf", ".aac"],
-  LUTS: [".cube", ".3dl", ".look", ".lut", ".mga"],
-  PRESETS: [".ffx", ".prfpset", ".mogrt", ".drfx", ".setting", ".drx", ".dctl", ".xmp", ".lrtemplate"],
-  GRAPHICS: [".psd", ".ai", ".svg", ".eps"],
-  IMAGES: [".png", ".jpg", ".jpeg", ".heic", ".tif", ".tiff", ".exr", ".dng", ".cr2", ".cr3", ".arw", ".gif", ".webp"],
-  FONTS: [".ttf", ".otf", ".woff", ".woff2"],
-  DOCS: [".pdf", ".doc", ".docx", ".txt", ".rtf", ".pages", ".key", ".numbers", ".xls", ".xlsx",
-    ".csv", ".ppt", ".pptx", ".md", ".odt", ".ods", ".epub", ".srt"],
-  PROJECT: [".prproj", ".aep", ".drp", ".prin", ".fcpbundle"],
-};
+const Prof = require("./professions");
+
+// Профиль из выбранных направлений: какие типы файлов в какие папки
+let PROFILE = Prof.buildProfile(["video"]);
+function setProfessions(ids) { PROFILE = Prof.buildProfile(ids && ids.length ? ids : ["video"]); }
+function profile() { return PROFILE; }
+
+// Проекты узнаём по любому направлению — даже если оно не выбрано, проект растаскивать нельзя
+const ALL_PROJECT_EXT = new Set(Prof.PROFESSIONS.flatMap((p) => Object.keys(p.projects || {})).concat([".fcpbundle"]));
+const ALL_PACKAGE_EXT = new Set(Prof.PROFESSIONS.flatMap((p) => p.packages || []));
+const isProjectExt = (ext) => ALL_PROJECT_EXT.has(ext) || ALL_PACKAGE_EXT.has(ext);
 const INSTALLER = [".pkg", ".dmg", ".plugin", ".app", ".zxp", ".bundle", ".mpkg", ".aex", ".ofx", ".exe", ".msi"];
 const ARCHIVE = [".zip", ".rar", ".7z"];
 const PARTIAL = [".crdownload", ".download", ".part", ".partial", ".tmp", ".opdownload"];
 
-// Подсказки по названию папки — паку LUT'ов с демо-роликом внутри не дадим уехать в FOOTAGE
-const NAME_HINTS = [
-  ["LUTS", ["lut"]],
-  ["PRESETS", ["powergrade", "preset", "пресет", "mogrt", "template", "шаблон"]],
-  ["SOUND", ["sfx", "sound", "звук", "foley"]],
-  ["MUSIC", ["music", "музык"]],
-  ["FONTS", ["font", "шрифт"]],
-];
-
-// Порядок и цвета зон в чёлке
-const CATEGORIES = ["FOOTAGE", "MUSIC", "SOUND", "LUTS", "PRESETS", "IMAGES", "GRAPHICS", "FONTS", "PLUGINS", "APPS", "DOCS", "OTHER"];
+// Пилюли в чёлке — из профиля
+const categories = () => PROFILE.categories;
 const INSTALLER_CHOICES = ["PLUGINS", "APPS"];
 
 const extOf = (p) => path.extname(p).toLowerCase();
@@ -62,9 +52,8 @@ function defaultRoots() {
 }
 
 function kindOfExt(ext) {
-  for (const [k, list] of Object.entries(EXT)) if (list.includes(ext)) return k;
-  if (INSTALLER.includes(ext) || ARCHIVE.includes(ext)) return "OTHER";
-  return "OTHER";
+  if (isProjectExt(ext)) return "PROJECT";
+  return PROFILE.ext.get(ext) || "OTHER";
 }
 
 /* ---------- длительность звука: звук или музыка ---------- */
@@ -157,7 +146,7 @@ async function classifyFolder(dir) {
     if (Inst.INSTALLER_EXT.includes(ext)) { if (marker !== "PLUGINS") marker = "INSTALLER"; return; }
     if (INSTALLER.includes(ext) || ARCHIVE.includes(ext)) { marker = marker || "OTHER"; return; }
     if (isDir) return;
-    if (EXT.PROJECT.includes(ext)) { marker = "PROJECT"; return false; }
+    if (isProjectExt(ext)) { marker = "PROJECT"; return false; }
     const k = kindOfExt(ext);
     count[k] = (count[k] || 0) + 1;
   });
@@ -167,7 +156,8 @@ async function classifyFolder(dir) {
   if (marker === "OTHER") return { kind: "OTHER" };
   const total = Object.values(count).reduce((a, b) => a + b, 0);
   if (!total) return { kind: "EMPTY" };
-  for (const [cat, keys] of NAME_HINTS) if (keys.some((k) => name.includes(k))) return { kind: cat };
+  // подсказки по названию: пак LUT'ов с демо-роликом внутри не уедет в FOOTAGE
+  for (const [cat, keys] of PROFILE.hints) if (keys.some((k) => name.includes(k))) return { kind: cat };
   const media = total - (count.DOCS || 0) - (count.OTHER || 0);
   if (media < 0.6 * total) return { kind: (count.DOCS || 0) >= (count.OTHER || 0) ? "DOCS" : "OTHER" };
   if (count.AUDIO) {
@@ -175,7 +165,7 @@ async function classifyFolder(dir) {
     count[count.AUDIO >= 10 ? "SOUND" : "MUSIC"] = count.AUDIO;
     delete count.AUDIO;
   }
-  for (const c of ["LUTS", "PRESETS"]) if (count[c] && count[c] >= (count.FOOTAGE || 0)) return { kind: c };
+  for (const c of ["LUTS", "PRESETS"]) if (count[c] && count[c] >= (count.FOOTAGE || 0) + (count.RAW || 0)) return { kind: c };
   const media_only = Object.entries(count).filter(([k]) => k !== "DOCS" && k !== "OTHER");
   media_only.sort((a, b) => b[1] - a[1]);
   return { kind: media_only[0][0] };
@@ -184,15 +174,66 @@ async function classifyFolder(dir) {
 async function classify(p) {
   const st = await fsp.stat(p);
   const ext = extOf(p);
-  if (st.isDirectory() && !INSTALLER.includes(ext) && !EXT.PROJECT.includes(ext)) return { ...(await classifyFolder(p)), isDir: true };
-  if (EXT.PROJECT.includes(ext)) return { kind: "PROJECT", isDir: st.isDirectory() };
+  if (st.isDirectory() && !INSTALLER.includes(ext) && !isProjectExt(ext)) return { ...(await classifyFolder(p)), isDir: true };
+  if (isProjectExt(ext)) return { kind: "PROJECT", isDir: st.isDirectory() };
   if (Inst.PLUGIN_EXT.includes(ext)) return { kind: "PLUGINS", isDir: st.isDirectory() };
   if (Inst.INSTALLER_EXT.includes(ext)) {
     // плагин или программа — спросим, а по названию только подсветим догадку
     return { kind: Inst.guess(path.basename(p)), ask: INSTALLER_CHOICES, installer: true, isDir: st.isDirectory() };
   }
-  if (EXT.AUDIO.includes(ext)) return { ...(await audioKind(p)), isDir: false };
+  if (PROFILE.ext.get(ext) === "AUDIO") return { ...(await audioKind(p)), isDir: false };
   return { kind: kindOfExt(ext), isDir: st.isDirectory() };
+}
+
+/* ---------- файлы-спутники (.xmp, .aae…) ---------- */
+
+// Спутники файла: IMG_1234.xmp и IMG_1234.CR3.xmp рядом с IMG_1234.CR3
+function companions(file) {
+  const list = PROFILE.sidecars;
+  if (!list.length) return [];
+  const dir = path.dirname(file);
+  const name = path.basename(file);
+  const stem = name.slice(0, name.length - path.extname(name).length);
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  const lower = new Map(names.map((n) => [n.toLowerCase(), n]));
+  const out = [];
+  for (const ext of list) {
+    for (const cand of [stem + ext, name + ext]) {
+      const real = lower.get(cand.toLowerCase());
+      if (real && real !== name) out.push(path.join(dir, real));
+    }
+  }
+  return [...new Set(out)];
+}
+
+// Это спутник, у которого рядом лежит «главный» файл? Тогда он едет с ним, а не сам по себе
+function isSidecar(file) {
+  const ext = extOf(file);
+  if (!PROFILE.sidecars.includes(ext)) return false;
+  const dir = path.dirname(file);
+  const base = path.basename(file, path.extname(file));
+  const stem = base.toLowerCase();
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return false; }
+  return names.some((n) => {
+    const l = n.toLowerCase();
+    if (l === path.basename(file).toLowerCase() || PROFILE.sidecars.includes(extOf(n))) return false;
+    return l === stem || l.slice(0, l.length - path.extname(l).length) === stem;
+  });
+}
+
+// Переносит файл вместе со спутниками
+async function moveWithCompanions(src, dest) {
+  const comps = companions(src);
+  const moved = await move(src, dest);
+  const out = [];
+  for (const c of comps) {
+    if (!fs.existsSync(c)) continue;
+    const target = await unique(path.join(path.dirname(moved), path.basename(c)));
+    out.push({ from: c, dest: await move(c, target) });
+  }
+  return { dest: moved, companions: out };
 }
 
 /* ---------- куда ---------- */
@@ -339,7 +380,7 @@ function sameDisk(a, b) {
 }
 
 module.exports = {
-  sameDisk,
-  CATEGORIES, EXT, defaultRoots, classify, classifyFolder, plan, destFor, unique, move, unpackZip,
+  sameDisk, setProfessions, profile, categories, companions, isSidecar, moveWithCompanions, isProjectExt,
+  defaultRoots, classify, classifyFolder, plan, destFor, unique, move, unpackZip,
   dateAdded, audioKind, wavSeconds, isPartial, isHidden, extOf, sizeOf,
 };
