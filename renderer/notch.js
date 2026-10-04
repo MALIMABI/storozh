@@ -260,6 +260,16 @@ api.onEvent((m) => {
   if (m.type === "error") return showNote(m.text, true);
   if (m.type === "undone") return showNote(m.text, false);
   if (m.type === "mode" && st) st.settings.downloads = m.mode;
+  if (m.type === "peek") { showHover(); hideLater(6000); return; }
+  if (m.type === "hello") {
+    if (mode !== "idle") return;
+    show("card", `
+      <div class="row">${ico("DROP")}
+        <div class="grow"><div class="name">Сторож на месте</div>
+        <div class="where" style="white-space:normal">${m.first ? "Перетащи файл к чёлке — разложу по папкам. Наведи мышь — покажу последнее." : "Перетаскивай файлы к чёлке"}</div></div>
+      </div>`, 460);
+    hideLater(m.first ? 7000 : 2500);
+  }
 });
 
 (async () => {

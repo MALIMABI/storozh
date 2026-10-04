@@ -89,7 +89,13 @@ function createNotch() {
   notch.setAlwaysOnTop(true, "screen-saver");
   if (isMac) notch.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   notch.loadFile(path.join(__dirname, "..", "renderer", "notch.html"));
-  notch.once("ready-to-show", () => { place(s.w, s.h); notch.showInactive(); });
+  notch.once("ready-to-show", () => {
+    place(s.w, s.h);
+    notch.showInactive();
+    // при запуске на пару секунд показываемся, чтобы было видно, что Сторож на месте
+    setTimeout(() => send({ type: "hello", first: !store.state.settings.greeted }), 900);
+    if (!store.state.settings.greeted) { store.state.settings.greeted = true; store.changed(); }
+  });
   notch.on("closed", () => { notch = null; });
 }
 
@@ -265,6 +271,8 @@ function updateTray() {
     click: () => shell.showItemInFolder(e.dest),
   }));
   tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Показать чёлку", click: () => send({ type: "peek" }) },
+    { type: "separator" },
     { label: "Новые файлы в Загрузках", enabled: false },
     { label: "Спрашивать, куда положить", type: "radio", checked: st.downloads === "ask", click: () => setMode("ask") },
     { label: "Раскладывать самому", type: "radio", checked: st.downloads === "auto", click: () => setMode("auto") },

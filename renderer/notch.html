@@ -23,7 +23,9 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden;font:12px/
 body{display:flex;justify-content:center;align-items:flex-start}
 
 /* полоска-приёмник в свёрнутом виде: невидима, но ловит мышь и перетаскивание */
-#catch{position:fixed;inset:0}
+/* почти прозрачный фон: на полностью прозрачных местах macOS пропускает мышь насквозь,
+   и чёлка не почувствовала бы ни наведения, ни перетаскивания */
+#catch{position:fixed;inset:0;background:rgba(0,0,0,.012)}
 
 .island{position:relative;width:100%;margin:0 0 14px;padding:calc(var(--bar) + 10px) 14px 14px;
   background:#000;border-radius:0 0 28px 28px;
