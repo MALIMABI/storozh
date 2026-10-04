@@ -1,7 +1,7 @@
 {
   "name": "storozh",
   "productName": "Сторож",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Сторож — чёлка-приёмник для креативщиков: бросаешь файл, он сам уезжает в нужную папку (FOOTAGE, MUSIC, SOUND, LUTS…). Следит за Загрузками.",
   "main": "src/main.js",
   "author": "MILAMABI",
@@ -9,7 +9,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node test/sorter.test.js && node test/main.smoke.js",
+    "test": "node test/sorter.test.js && node test/renderer.test.js && node test/main.smoke.js",
     "dist:mac-arm": "electron-builder --mac dmg --arm64 --publish never",
     "dist:mac-intel": "electron-builder --mac dmg --x64 --publish never",
     "dist:win": "electron-builder --win nsis --x64 --publish never"

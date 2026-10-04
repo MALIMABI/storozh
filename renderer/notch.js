@@ -4,7 +4,7 @@
  */
 // Чёлка: свёрнута в невидимую полоску; раскрывается, когда к ней тащат файл,
 // наводят мышь или когда есть что сказать (разложил, вопрос, ошибка).
-const api = window.api;
+const bridge = window.api;   // не «api»: это имя уже занято мостиком из preload
 const island = document.getElementById("island");
 
 const ICONS = {
@@ -51,7 +51,7 @@ function show(next, html, width) {
   else island.style.animation = "";
   island.style.width = width + "px";
   const h = island.offsetHeight + 16;
-  api.resize(width, h);
+  bridge.resize(width, h);
 }
 
 function hide() {
@@ -63,7 +63,7 @@ function hide() {
   setTimeout(() => {
     if (mode !== "idle") return;
     island.hidden = true;
-    api.resize(0, 0);
+    bridge.resize(0, 0);
   }, 180);
 }
 
@@ -75,7 +75,7 @@ function hideLater(ms) {
 /* ---------- наведение: последние действия ---------- */
 
 async function showHover() {
-  st = await api.getState();
+  st = await bridge.getState();
   const modes = [["ask", "Спрашивать"], ["auto", "Сам"], ["off", "Выкл"]]
     .map(([m, t]) => `<button data-mode="${m}" class="${st.settings.downloads === m ? "on" : ""}">${t}</button>`).join("");
   const items = st.history.slice(0, 3).map((e) => `
@@ -139,11 +139,11 @@ document.addEventListener("drop", async (e) => {
   const el = e.target.closest && e.target.closest("[data-kind]");
   const kind = el ? el.dataset.kind : null;
   markHot(null);
-  const paths = api.pathsOf(e.dataTransfer.files);
+  const paths = bridge.pathsOf(e.dataTransfer.files);
   if (!paths.length) return hide();
   showBusy(paths.length > 1 ? `Раскладываю ${paths.length} шт.…` : "Раскладываю…");
   batch = { list: [], at: Date.now() };
-  await api.drop(paths, kind);
+  await bridge.drop(paths, kind);
 });
 
 /* ---------- карточки ---------- */
@@ -208,16 +208,16 @@ function showOtherFolders() {
     `<button class="pill quiet" data-skip>Оставить</button>`;
   acts.style.justifyContent = "center";
   const h = island.offsetHeight + 16;
-  api.resize(parseInt(island.style.width, 10), h);
+  bridge.resize(parseInt(island.style.width, 10), h);
 }
 
 async function answer(choice) {
   clearTimeout(askTimer);
   const a = asks.shift();
   if (!a) return;
-  if (choice === "skip" || choice === "trash") { await api.decide(a.id, choice); return asks.length ? showAsk() : (choice === "skip" ? hide() : null); }
+  if (choice === "skip" || choice === "trash") { await bridge.decide(a.id, choice); return asks.length ? showAsk() : (choice === "skip" ? hide() : null); }
   showBusy("Раскладываю…");
-  await api.decide(a.id, choice);
+  await bridge.decide(a.id, choice);
 }
 
 /* ---------- клики ---------- */
@@ -225,9 +225,9 @@ async function answer(choice) {
 island.addEventListener("click", (e) => {
   const t = e.target.closest("button,[data-reveal]");
   if (!t) return;
-  if (t.dataset.reveal) return api.reveal(t.dataset.reveal);
-  if (t.dataset.undo) { api.undo(t.dataset.undo); return; }
-  if (t.dataset.mode) { api.setMode(t.dataset.mode); island.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b === t)); return; }
+  if (t.dataset.reveal) return bridge.reveal(t.dataset.reveal);
+  if (t.dataset.undo) { bridge.undo(t.dataset.undo); return; }
+  if (t.dataset.mode) { bridge.setMode(t.dataset.mode); island.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b === t)); return; }
   if ("other" in t.dataset) return showOtherFolders();
   if ("skip" in t.dataset) return answer("skip");
   if ("trash" in t.dataset) return answer("trash");
@@ -253,7 +253,7 @@ document.documentElement.addEventListener("mouseleave", () => {
 
 /* ---------- события из главного процесса ---------- */
 
-api.onEvent((m) => {
+bridge.onEvent((m) => {
   if (m.type === "busy") return showBusy(m.text);
   if (m.type === "done") return asks.length ? null : showDone(m.entry);
   if (m.type === "ask") { asks.push(m); if (asks.length === 1) showAsk(); return; }
@@ -273,7 +273,7 @@ api.onEvent((m) => {
 });
 
 (async () => {
-  st = await api.getState();
+  st = await bridge.getState();
   const bar = st.hasNotch ? st.idle.h : 0;
   document.documentElement.style.setProperty("--bar", bar + "px");
   if (!st.hasNotch) document.body.classList.add("flat");
