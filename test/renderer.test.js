@@ -25,4 +25,11 @@ for (const [file, bridge] of [["notch.js", "api"], ["cleanup.js", "binClean"], [
   }
   console.log(`  ✓ ${file} загружается рядом с мостиком preload`);
 }
-console.log("\n3 проверок прошло");
+// превью на полке — data:-картинки; без img-src data: окно покажет «битую картинку»
+for (const f of ["notch", "cleanup", "setup"]) {
+  const js = fs.readFileSync(path.join(__dirname, "..", "renderer", f + ".js"), "utf8");
+  const html = fs.readFileSync(path.join(__dirname, "..", "renderer", f + ".html"), "utf8");
+  if (/<img src=|url\("data:/.test(js + html)) assert.match(html, /img-src[^;"]*data:/, `${f}.html: CSP не пускает data:-картинки`);
+}
+console.log("  ✓ CSP пускает картинки-превью");
+console.log("\n4 проверок прошло");

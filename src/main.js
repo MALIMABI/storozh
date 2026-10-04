@@ -648,6 +648,7 @@ ipcMain.handle("shelf:remove", (_e, p) => {
   for (const k of [...thumbs.keys()]) if (k === p || k.startsWith(p + ":")) thumbs.delete(k);
   shelfChanged();
 });
+ipcMain.handle("recent:hide", (_e, on) => { store.state.settings.hideRecent = !!on; store.changed(); });
 ipcMain.handle("shelf:clear", () => { store.state.shelf = []; thumbs.clear(); shelfChanged(); });
 // вытаскиваем файлы с полки: настоящее системное перетаскивание
 ipcMain.on("shelf:drag", (e, paths) => {

@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld("api", {
   openCleanup: (view) => ipcRenderer.invoke("cleanup:open", view),
   installUpdate: () => ipcRenderer.invoke("update:install"),
   shelf: () => ipcRenderer.invoke("shelf:get"),
+  setHideRecent: (on) => ipcRenderer.invoke("recent:hide", !!on),
   shelfAdd: (paths) => ipcRenderer.invoke("shelf:add", paths),
   shelfRemove: (p) => ipcRenderer.invoke("shelf:remove", p),
   shelfClear: () => ipcRenderer.invoke("shelf:clear"),

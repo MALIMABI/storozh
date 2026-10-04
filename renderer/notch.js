@@ -108,7 +108,16 @@ async function showHover() {
       <div class="modes" title="Что делать с новыми файлами в Загрузках">${modes}</div>
     </div>
     ${shelfBlock()}
-    ${items ? `<div class="list">${items}</div>` : shelf.length ? "" : `<div class="hint">Пока ничего не раскладывал</div>`}`, 500);
+    ${recentBlock(items)}`, 500);
+}
+
+// последние действия: можно свернуть, чтобы не засоряли чёлку (запоминается)
+function recentBlock(items) {
+  if (!items) return shelf.length ? "" : `<div class="hint">Пока ничего не раскладывал</div>`;
+  const hidden = !!st.settings.hideRecent;
+  return `<div class="shelfhead"><div class="sub">Последнее</div>
+      <button class="x" data-recent-toggle>${hidden ? "Показать" : "Скрыть"}</button></div>
+    ${hidden ? "" : `<div class="list">${items}</div>`}`;
 }
 
 /* ---------- полка ---------- */
@@ -302,6 +311,7 @@ island.addEventListener("click", (e) => {
   if (!t) return;
   if (t.dataset.shelfDel) { bridge.shelfRemove(t.dataset.shelfDel); return; }
   if ("shelfClear" in t.dataset) { bridge.shelfClear(); return; }
+  if ("recentToggle" in t.dataset) { st.settings.hideRecent = !st.settings.hideRecent; bridge.setHideRecent(st.settings.hideRecent); showHover(); return; }
   if (t.dataset.shelf) return bridge.reveal(t.dataset.shelf);
   if (t.dataset.reveal) return bridge.reveal(t.dataset.reveal);
   if (t.dataset.undo) { bridge.undo(t.dataset.undo); return; }
