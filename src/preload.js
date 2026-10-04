@@ -17,5 +17,7 @@ contextBridge.exposeInMainWorld("api", {
   reveal: (p) => ipcRenderer.invoke("reveal", p),
   setMode: (mode) => ipcRenderer.invoke("mode:set", mode),
   openCleanup: (view) => ipcRenderer.invoke("cleanup:open", view),
+  installUpdate: () => ipcRenderer.invoke("update:install"),
+  updateLater: () => ipcRenderer.invoke("update:later"),
   onEvent: (fn) => ipcRenderer.on("event", (_e, msg) => fn(msg)),
 });

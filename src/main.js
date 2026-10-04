@@ -576,6 +576,72 @@ async function maybeRemind() {
   if (size > 2 * 1024 ** 3) send({ type: "remind", text: `Кэш занимает ${C.human(size)}`, size });
 }
 
+/* ---------------- обновления ---------------- */
+
+const U = require("./updater");
+let update = null;          // { version, notes, url, … } — если есть новее
+let updating = false;
+
+async function checkUpdate({ manual = false } = {}) {
+  if (updating) return;
+  if (!app.isPackaged && !process.env.BIN_UPDATE_TEST) {
+    if (manual) send({ type: "undone", text: "Обновления проверяются только в собранном Bin" });
+    return;
+  }
+  try {
+    const fetchImpl = electron.net && electron.net.fetch ? electron.net.fetch.bind(electron.net) : fetch;
+    update = await U.check(fetchImpl, app.getVersion());
+    updateTray();
+    const st = store.state.settings;
+    if (!update) { if (manual) send({ type: "undone", text: `У тебя последняя версия — ${app.getVersion()}` }); return; }
+    log("есть обновление", { version: update.version });
+    const snoozed = st.updateSnooze && st.updateSnooze.version === update.version && Date.now() < st.updateSnooze.until;
+    if (manual || !snoozed) send({ type: "update", version: update.version, notes: update.notes, current: app.getVersion() });
+  } catch (e) {
+    log("ОШИБКА проверки обновлений", e.message);
+    if (manual) send({ type: "error", text: `Не смог проверить обновления: ${e.message}` });
+  }
+}
+
+async function installUpdate() {
+  if (!update || updating) return;
+  updating = true;
+  const info = update;
+  try {
+    let appPath = null;
+    if (isMac) {
+      appPath = U.currentAppPath();
+      const why = U.canReplace(appPath);
+      if (why) throw new Error(why);
+    }
+    const fetchImpl = electron.net && electron.net.fetch ? electron.net.fetch.bind(electron.net) : fetch;
+    send({ type: "busy", text: `Скачиваю Bin ${info.version}…` });
+    const file = await U.download(fetchImpl, info, (pct) => send({ type: "busy", text: `Скачиваю Bin ${info.version} — ${pct}%` }));
+    log("обновление скачано", { file: path.basename(file) });
+    send({ type: "busy", text: "Ставлю обновление — Bin перезапустится" });
+    if (isMac) {
+      const job = await U.prepareMac(file, appPath);
+      U.launch("/bin/bash", [job.script, ...job.args, path.join(app.getPath("logs"), "bin.log")]);
+    } else {
+      U.launch(file, []);
+    }
+    setTimeout(() => app.quit(), 600);
+  } catch (e) {
+    updating = false;
+    log("ОШИБКА обновления", e.message);
+    send({ type: "error", text: `Обновление не встало: ${e.message}` });
+  }
+}
+
+function snoozeUpdate() {
+  if (!update) return;
+  store.state.settings.updateSnooze = { version: update.version, until: Date.now() + 86400000 };
+  store.changed();
+}
+
+ipcMain.handle("update:install", () => installUpdate());
+ipcMain.handle("update:later", () => snoozeUpdate());
+
 /* ---------------- трей ---------------- */
 
 function createTray() {
@@ -600,6 +666,7 @@ function updateTray() {
     click: () => shell.showItemInFolder(e.dest),
   }));
   tray.setContextMenu(Menu.buildFromTemplate([
+    ...(update ? [{ label: `Обновить до ${update.version}…`, click: () => installUpdate() }, { type: "separator" }] : []),
     { label: "Уборка…", click: () => openCleanup() },
     { label: `Направления: ${S.profile().ids.map((id) => Prof.byId(id).name).join(", ")}…`, click: () => openSetup() },
     { label: "Показать чёлку", click: () => send({ type: "peek" }) },
@@ -619,6 +686,7 @@ function updateTray() {
       click: (item) => { st.openAtLogin = item.checked; store.changed(); applyLogin(); },
     },
     { label: "Открыть журнал", click: () => { log("открыт журнал"); if (logFile) shell.showItemInFolder(logFile); } },
+    { label: `Проверить обновления (сейчас ${app.getVersion()})`, click: () => checkUpdate({ manual: true }) },
     { label: "Выйти из Bin", role: "quit" },
   ]));
 }
@@ -677,6 +745,8 @@ app.whenReady().then(() => {
   setInterval(keepAlive, 5000);
   setTimeout(() => maybeRemind().catch((e) => log("ОШИБКА напоминания", e.message)), 60000);
   setInterval(() => maybeRemind().catch(() => {}), 6 * 3600000);
+  setTimeout(() => checkUpdate(), 20000);
+  setInterval(() => checkUpdate(), 4 * 3600000);
 });
 
 app.on("second-instance", () => keepAlive());

@@ -63,3 +63,24 @@ jobs:
         with:
           tag_name: ${{ github.event.release.tag_name }}
           files: out/**/*
+
+  # Готовые сборки — в открытый репозиторий MILAMABI/bin: оттуда Bin берёт обновления.
+  # Новая версия выкладывается, только когда в package.json поднят номер.
+  publish:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+      - name: Выложить обновление
+        env:
+          GH_TOKEN: ${{ secrets.BIN_RELEASES_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "::warning::Нет секрета BIN_RELEASES_TOKEN — обновление не выложено"; exit 0; fi
+          V=$(node -p "require('./package.json').version")
+          if gh release view "v$V" -R MILAMABI/bin >/dev/null 2>&1; then echo "v$V уже выложена"; exit 0; fi
+          git log -1 --pretty=%B | grep -v -E '^(Co-Authored-By|Claude-Session):' > notes.txt
+          find out -type f \( -name '*.dmg' -o -name '*.exe' \) -print0 | xargs -0 gh release create "v$V" -R MILAMABI/bin --title "Bin $V" --notes-file notes.txt

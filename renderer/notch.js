@@ -255,6 +255,8 @@ island.addEventListener("click", (e) => {
   if (t.dataset.mode) { bridge.setMode(t.dataset.mode); island.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b === t)); return; }
   if ("other" in t.dataset) return showOtherFolders();
   if ("skipRemind" in t.dataset) return hide();
+  if ("update" in t.dataset) { showBusy("Скачиваю обновление…"); bridge.installUpdate(); return; }
+  if ("updateLater" in t.dataset) { bridge.updateLater(); return hide(); }
   if ("skip" in t.dataset) return answer("skip");
   if ("trash" in t.dataset) return answer("trash");
   if ("cleanup" in t.dataset) { bridge.openCleanup(); hide(); return; }
@@ -306,6 +308,17 @@ bridge.onEvent((m) => {
       </div>
       <div class="actions"><button class="pill main" data-cleanup>Открыть Уборку</button><button class="pill quiet" data-skip-remind>Потом</button></div>`, 440);
     hideLater(12000);
+    return;
+  }
+  if (m.type === "update") {
+    if (mode === "drag" || asks.length) return;
+    show("card", `
+      <div class="row">${ico("DROP")}
+        <div class="grow"><div class="name">Есть Bin ${esc(m.version)}</div>
+        <div class="where" style="white-space:normal">${m.notes ? esc(m.notes) : `Сейчас у тебя ${esc(m.current)}`}</div></div>
+      </div>
+      <div class="actions"><button class="pill main" data-update>Обновить</button><button class="pill quiet" data-update-later>Позже</button></div>`, 460);
+    hideLater(20000);
     return;
   }
   if (m.type === "hello") {
