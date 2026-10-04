@@ -97,6 +97,7 @@ function render() {
 const CLEAN_HINT = {
   autosaves: "Последние 5 и всё за 2 недели остаются",
   unpacked: "Рядом уже лежит распакованная папка",
+  installers: "Программа уже стоит или рядом есть версия новее — скачать заново можно всегда",
   dups: "Остаётся копия, которая используется в проекте или лежит удачнее; перед удалением сверяю побайтово",
   "cache:projects": "Превью рендера и пики аудио — монтажка пересоберёт",
 };
@@ -117,7 +118,7 @@ function renderClean(v, bar) {
       const count = c.groups ? `${c.groups.length} групп` : c.count != null ? `${c.count} шт.` : `${c.paths.length} шт.`;
       const det = state.open.has(c.id) ? `<div class="details">${(c.groups
         ? c.groups.slice(0, 8).map((g) => `<div>оставлю ${esc(short(g.keep))} · убираю ${g.extra.length}</div>`)
-        : c.paths.slice(0, 8).map((p) => `<div>${esc(short(p))}</div>`)).join("")}${(c.groups || c.paths).length > 8 ? `<div>…и ещё ${(c.groups || c.paths).length - 8}</div>` : ""}</div>` : "";
+        : c.paths.slice(0, 8).map((p) => `<div>${esc(short(p))}${c.why && c.why[p] ? ` <span class="note">— ${esc(c.why[p])}</span>` : ""}</div>`)).join("")}${(c.groups || c.paths).length > 8 ? `<div>…и ещё ${(c.groups || c.paths).length - 8}</div>` : ""}</div>` : "";
       return `<div class="row ${off ? "off" : ""}">
           <input type="checkbox" data-clean="${esc(c.id)}" ${state.sel.clean.has(c.id) ? "checked" : ""} ${off ? "disabled" : ""}>
           <div class="grow"><div class="title">${esc(c.label)}</div><div class="meta">${hint} · ${count}</div></div>
@@ -141,8 +142,9 @@ function renderClean(v, bar) {
 /* ---------- Разбор ---------- */
 
 const TIDY_ORDER = ["FOOTAGE", "RAW", "MUSIC", "SOUND", "STEMS", "LOOPS", "MIDI", "LUTS", "PRESETS", "IMAGES", "GRAPHICS",
-  "MOCKUPS", "ICONS", "REFS", "MODELS", "TEXTURES", "HDRI", "GCODE", "FONTS", "PLUGINS", "APPS", "DOCS", "OTHER", "EMPTY"];
-const KIND_NAME = { DOCS: "Документы", OTHER: "Прочее", EMPTY: "Пустые папки → в Корзину", PROJECT: "Проекты" };
+  "MOCKUPS", "ICONS", "REFS", "MODELS", "TEXTURES", "HDRI", "GCODE", "FONTS", "PLUGINS", "APPS", "DOCS", "OTHER", "EMPTY", "TRASH"];
+const KIND_NAME = { DOCS: "Документы", OTHER: "Прочее", EMPTY: "Пустые папки → в Корзину", PROJECT: "Проекты", TRASH: "В Корзину" };
+const OPT_NAME = { TRASH: "В Корзину" };
 
 function renderTidy(v, bar) {
   const items = state.data.tidy;
@@ -163,7 +165,10 @@ function renderTidy(v, bar) {
     <div class="group"><h3><span class="dot" style="--c:var(--${k});display:inline-block;margin-right:6px"></span>${esc(KIND_NAME[k] || k)}</h3>
       ${groups[k].map((i) => {
         const chosen = state.sel.tidy.get(i.src);
-        const choice = i.choices ? `<select data-kind="${esc(i.src)}">${i.choices.map((c) => `<option ${c === (chosen || i.kind) ? "selected" : ""}>${c}</option>`).join("")}</select>` : "";
+        // любой файл можно отправить в Корзину прямо из разбора
+        const base = i.sortKind || i.kind;
+        const opts = i.empty ? [] : [...new Set([...(i.choices || [base]), base, "TRASH"])];
+        const choice = opts.length ? `<select data-kind="${esc(i.src)}">${opts.map((c) => `<option value="${c}" ${c === (chosen || i.kind) ? "selected" : ""}>${OPT_NAME[c] || c}</option>`).join("")}</select>` : "";
         return `<div class="row">
           <input type="checkbox" data-tidy="${esc(i.src)}" ${state.sel.tidy.has(i.src) ? "checked" : ""}>
           <div class="grow"><div class="title">${esc(i.name)}</div><div class="meta">→ ${esc(destLabel(i))}</div></div>
@@ -181,7 +186,7 @@ function renderTidy(v, bar) {
     const r = await bin.tidy(list);
     state.busy = false;
     state.lastBatch = r.batch;
-    toast(r.error ? "Ошибка: " + r.error : `Разложено: ${r.moved}${r.failed ? ` · не вышло: ${r.failed}` : ""}`, 7000);
+    toast(r.error ? "Ошибка: " + r.error : `Разложено: ${r.moved}${r.trashed ? ` · в Корзину: ${r.trashed}` : ""}${r.failed ? ` · не вышло: ${r.failed}` : ""}`, 7000);
     await scan();
   };
   const u = $("undoTidy");
@@ -197,8 +202,10 @@ function renderTidy(v, bar) {
 function destLabel(i) {
   if (i.empty) return "в Корзину";
   const k = state.sel.tidy.get(i.src) || i.kind;
+  if (k === "TRASH") return "в Корзину" + (i.why ? ` — ${i.why}` : "");
+  const base = i.sortKind || i.kind;
   let dir = i.dest.slice(0, i.dest.length - i.name.length - 1);
-  if (k !== i.kind) dir = dir.replace(new RegExp(`([\\/])${i.kind}(?=$|[\\/])`), `$1${k}`);
+  if (k !== base) dir = dir.replace(new RegExp(`([\\/])${base}(?=$|[\\/])`), `$1${k}`);
   return short(dir);
 }
 

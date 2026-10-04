@@ -149,6 +149,25 @@ async function t(name, fn) {
     assert.deepStrictEqual(got.sort(), ["A001.MOV", path.join("Project", "wed.prproj"), "_АРХИВ.txt"].sort());
   });
 
+  await t("старые установщики: новее остаётся, повторы и установленное — в Корзину", async () => {
+    mk("Downloads/Foo-1.2.0-arm64.dmg", 500, 3);
+    mk("Downloads/Foo-1.10.0-arm64.dmg", 500, 5);
+    mk("MEDIA/APPS/Foo-1.3.dmg", 500, 2);
+    mk("Downloads/Bar-macOS (1).zip", 500, 2);
+    mk("Downloads/Bar-0.4.2-arm64.dmg", 500, 2);
+    mk("Downloads/Lonely Pack.zip", 500, 2);
+    mk("MEDIA/PLUGINS/FilmConvert_3.42_AE.pkg", 500, 9);
+    mk("MEDIA/PLUGINS/FilmConvert_3.50_AE.pkg", 500, 1);
+    const st = await C.staleInstallers(path.join(H, "MEDIA"), { installed: new Map([["bar", "Bar.app"]]) });
+    const has = (rel) => st.has(path.join(H, rel));
+    assert.ok(!has("Downloads/Foo-1.10.0-arm64.dmg"), "1.10 новее 1.2 и 1.3");
+    assert.ok(has("Downloads/Foo-1.2.0-arm64.dmg") && has("MEDIA/APPS/Foo-1.3.dmg"));
+    assert.match(st.get(path.join(H, "MEDIA/APPS/Foo-1.3.dmg")).why, /новее/);
+    assert.ok(has("Downloads/Bar-macOS (1).zip") && has("Downloads/Bar-0.4.2-arm64.dmg"), "Bar уже установлен");
+    assert.ok(!has("Downloads/Lonely Pack.zip"), "просто архив не трогаем");
+    assert.ok(has("MEDIA/PLUGINS/FilmConvert_3.42_AE.pkg") && !has("MEDIA/PLUGINS/FilmConvert_3.50_AE.pkg"));
+  });
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\n${passed} проверок прошло${process.exitCode ? ", есть ошибки" : ""}`);
 })();

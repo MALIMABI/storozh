@@ -451,14 +451,15 @@ ipcMain.handle("clean:trash", async (_e, ids) => {
 ipcMain.handle("clean:tidy", async (_e, list) => {
   if (!lastScan) return { error: "сначала нужен осмотр" };
   const batch = newId();
-  let moved = 0, failed = 0;
+  let moved = 0, failed = 0, trashed = 0;
   for (const { src, kind } of list) {
     const item = lastScan.tidy.find((i) => i.src === src);
     if (!item || item.skip || !fs.existsSync(src)) { failed++; continue; }
     try {
       progress(`Раскладываю ${item.name}…`);
-      if (item.empty) { await shell.trashItem(src); moved++; continue; }
-      const plan = await S.plan(src, roots(), kind !== item.kind ? kind : null);
+      if (item.empty || kind === "TRASH") { await shell.trashItem(src); trashed++; continue; }
+      const base = item.sortKind || item.kind;
+      const plan = await S.plan(src, roots(), kind !== base ? kind : null);
       const { dest, companions } = await S.moveWithCompanions(src, plan.dest);
       store.addHistory({ id: newId(), batch, from: src, dest, kind: plan.kind, at: Date.now(), companions });
       moved++;
@@ -468,8 +469,8 @@ ipcMain.handle("clean:tidy", async (_e, list) => {
     }
   }
   updateTray();
-  log("разбор", { moved, failed });
-  return { batch, moved, failed };
+  log("разбор", { moved, trashed, failed });
+  return { batch, moved, trashed, failed };
 });
 
 ipcMain.handle("clean:undoBatch", async (_e, batch) => {

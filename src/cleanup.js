@@ -16,6 +16,7 @@ const path = require("path");
 const zlib = require("zlib");
 const crypto = require("crypto");
 const S = require("./sorter");
+const Inst = require("./installers");
 
 const isMac = process.platform === "darwin";
 const isWin = process.platform === "win32";
@@ -481,9 +482,17 @@ async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, med
   const dups = { id: "dups", label: "Дубликаты", groups: dupGroups, paths: dupGroups.flatMap((g) => g.extra),
     size: dupGroups.reduce((s, g) => s + g.size * g.extra.length, 0), count: dupGroups.length };
 
+  // старые установщики: программа уже стоит или скачана версия новее
+  onProgress("Ищу старые установщики…");
+  const stale = await staleInstallers(mediaRoot);
+  const staleList = [...stale].filter(([p]) => !refs.paths.has(p) && !dupGroups.some((g) => g.extra.includes(p)));
+  const installers = { id: "installers", label: "Старые установщики", paths: staleList.map(([p]) => p),
+    why: Object.fromEntries(staleList.map(([p, v]) => [p, v.why])),
+    size: staleList.reduce((s, [, v]) => s + v.size, 0), count: staleList.length };
+
   // разбор Рабочего стола и Загрузок
   onProgress("Составляю план разбора…");
-  const tidy = await planTidy(refs, mediaRoot);
+  const tidy = await planTidy(refs, mediaRoot, stale);
 
   const list = projects.filter((p) => !p.loose).sort((a, b) => b.total - a.total).map((p) => ({
     path: p.path, name: p.name, apps: p.apps, status: p.status, age: p.age, latest: p.latest, latestFile: p.latestFile,
@@ -491,7 +500,7 @@ async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, med
     usesAE: p.apps.includes("After Effects"),
   }));
 
-  return { at: now, clean: [...caches, autosaves, archives, dups].filter((c) => c.size > 0), tidy, projects: list,
+  return { at: now, clean: [...caches, autosaves, archives, installers, dups].filter((c) => c.size > 0), tidy, projects: list,
     refs: { paths: [...refs.paths.keys()] } };
 }
 
@@ -503,7 +512,7 @@ async function sumSizes(paths) {
 
 /* ---------- план разбора ---------- */
 
-async function planTidy(refs, mediaRoot) {
+async function planTidy(refs, mediaRoot, stale = new Map()) {
   const h = home();
   const roots = { ...S.defaultRoots(), ...(mediaRoot ? { media: mediaRoot } : {}) };
   const items = [];
@@ -530,8 +539,10 @@ async function planTidy(refs, mediaRoot) {
         items.push({ src, name, kind: "PROJECT", size: await S.sizeOf(src), skip: "проект — его место в разделе «Проекты»" });
         continue;
       }
+      const old = stale.get(src);
       items.push({
-        src, name, kind: plan.kind, dest: plan.dest, isDir: plan.isDir, choices: plan.ask, size: await S.sizeOf(src),
+        src, name, kind: old && !usedInside ? "TRASH" : plan.kind, sortKind: plan.kind, why: old ? old.why : null,
+        dest: plan.dest, isDir: plan.isDir, choices: plan.ask, size: await S.sizeOf(src),
         skip: usedInside ? "используется в проекте — перенос сломает ссылки"
           : cat ? `в каталоге ${/cocatalog/i.test(prot.dirs.get(cat) || prot.loose.get(cat) || "") ? "Capture One" : "Lightroom"} — перенос сломает каталог` : null,
         empty: plan.kind === "EMPTY",
@@ -539,6 +550,80 @@ async function planTidy(refs, mediaRoot) {
     }
   }
   return items;
+}
+
+/* ---------- старые установщики ---------- */
+
+// Программы, которые уже стоят: /Applications и ~/Applications (на Маке)
+async function installedApps() {
+  const out = new Map();
+  if (process.platform !== "darwin") return out;
+  for (const dir of ["/Applications", path.join(home(), "Applications")]) {
+    let names = [];
+    try { names = await fsp.readdir(dir); } catch { continue; }
+    for (const n of names) if (n.endsWith(".app")) { const k = Inst.productKey(n.slice(0, -4)); if (k) out.set(k, n); }
+  }
+  return out;
+}
+
+// Установщики, которые больше не нужны: программа уже стоит или рядом лежит версия новее.
+// Смотрим Загрузки, Рабочий стол, MEDIA/APPS, MEDIA/PLUGINS и архивы в MEDIA/OTHER.
+// Возвращаем Map: путь → почему.
+async function staleInstallers(mediaRoot, o = {}) {
+  const h = home();
+  const media = mediaRoot || path.join(h, "MEDIA");
+  const now = Date.now();
+  const files = [];
+  const add = async (dir, depth = 0, where = "") => {
+    let entries = [];
+    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (S.isHidden(e.name) || S.isPartial(e.name)) continue;
+      const full = path.join(dir, e.name);
+      const ext = path.extname(e.name).toLowerCase();
+      if (Inst.INSTALLER_EXT.includes(ext) || ext === ".zip") {
+        let st;
+        try { st = await fsp.stat(full); } catch { continue; }
+        if (now - st.mtimeMs < 10 * 60000) continue;                // мог ещё качаться
+        files.push({ path: full, name: e.name, ext, mtime: st.mtimeMs, size: st.isDirectory() ? await S.sizeOf(full) : st.size, where });
+      } else if (e.isDirectory() && depth > 0 && !e.name.endsWith(".app")) await add(full, depth - 1, where);
+    }
+  };
+  await add(path.join(h, "Downloads"));
+  await add(path.join(h, "Desktop"));
+  await add(path.join(media, "APPS"), 1);
+  await add(path.join(media, "PLUGINS"), 1, "plugins");
+  await add(path.join(media, "OTHER"), 2);
+
+  const installed = o.installed || await installedApps();
+  const groups = new Map();
+  for (const f of files) {
+    f.key = Inst.productKey(f.name);
+    if (!f.key || f.key.length < 2) continue;
+    if (!groups.has(f.key)) groups.set(f.key, []);
+    groups.get(f.key).push(f);
+  }
+  const findApp = (key) => installed.get(key) || [...installed].find(([k]) => key.startsWith(k + " ") || k.startsWith(key + " "))?.[1];
+  const out = new Map();
+  for (const [key, list] of groups) {
+    // одиночный zip без установщика рядом и без установленной программы — это может быть что угодно
+    const hasInstaller = list.some((f) => f.ext !== ".zip");
+    const app = list.every((f) => f.where !== "plugins") ? findApp(key) : null;
+    if (!hasInstaller && !app && !list.some((f) => /\(\d+\)\.zip$/i.test(f.name))) continue;
+    if (app) {
+      for (const f of list) out.set(f.path, { why: `уже установлено: ${app.replace(/\.app$/, "")}`, size: f.size });
+      continue;
+    }
+    if (list.length < 2) continue;
+    list.sort((a, b) => {
+      const va = Inst.versionOf(a.name), vb = Inst.versionOf(b.name);
+      if (va && vb && Inst.cmpVersion(va, vb)) return Inst.cmpVersion(vb, va);
+      return b.mtime - a.mtime;
+    });
+    const keep = list[0];
+    for (const f of list.slice(1)) out.set(f.path, { why: `есть новее: ${keep.name}`, size: f.size });
+  }
+  return out;
 }
 
 /* ---------- архив проекта ---------- */
@@ -598,5 +683,5 @@ function human(n) {
 
 module.exports = {
   scan, collect, findProjects, analyzeProject, projectRefs, findDuplicates, sameContent, planTidy,
-  archiveProject, globalCaches, defaultRoots, human, DEFAULTS, catalogRoots, readProjectText,
+  archiveProject, globalCaches, defaultRoots, human, DEFAULTS, catalogRoots, readProjectText, staleInstallers,
 };
