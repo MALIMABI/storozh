@@ -141,7 +141,10 @@ document.addEventListener("dragenter", (e) => {
 document.addEventListener("dragover", (e) => {
   e.preventDefault();
   clearTimeout(leaveTimer);
-  e.dataTransfer.dropEffect = "move";
+  // Finder разрешает «переместить», браузер и часть программ — только «скопировать»;
+  // если предложить не то, macOS отменит бросок и файл улетит обратно
+  const allowed = e.dataTransfer.effectAllowed || "all";
+  e.dataTransfer.dropEffect = /all|move/i.test(allowed) ? "move" : /copy/i.test(allowed) ? "copy" : "link";
   if (mode !== "drag") showDrag();
   markHot(e.target);
 });
@@ -159,11 +162,14 @@ document.addEventListener("drop", async (e) => {
   const el = e.target.closest && e.target.closest("[data-kind]");
   const kind = el ? el.dataset.kind : null;
   markHot(null);
-  const paths = bridge.pathsOf(e.dataTransfer.files);
-  if (!paths.length) return hide();
+  const files = Array.from(e.dataTransfer.files || []);
+  const paths = files.map((f) => bridge.pathOf(f)).filter(Boolean);
+  console.log("drag: paths", paths.length, "of", files.length);
+  if (!paths.length) { showNote("Не получилось взять файл — попробуй перетащить из Finder", true); return; }
   showBusy(paths.length > 1 ? `Раскладываю ${paths.length} шт.…` : "Раскладываю…");
   batch = { list: [], at: Date.now() };
-  await bridge.drop(paths, kind);
+  try { await bridge.drop(paths, kind); }
+  catch (err) { console.error("drop", err && err.message); showNote("Не получилось разложить: " + (err && err.message), true); }
 });
 
 /* ---------- карточки ---------- */

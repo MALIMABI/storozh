@@ -650,6 +650,7 @@ ipcMain.handle("state:get", () => ({
 }));
 
 ipcMain.handle("drop", async (_e, paths, kind) => {
+  log("брошено в чёлку", { n: paths.length, kind: kind || "сам", first: path.basename(paths[0] || "") });
   for (const p of paths) await processPath(p, { forced: kind, source: "drop" });
 });
 ipcMain.handle("decide", (_e, id, choice) => decide(id, choice));

@@ -9,7 +9,8 @@ contextBridge.exposeInMainWorld("api", {
   resize: (w, h) => ipcRenderer.send("notch:resize", w, h),
   dragging: (on) => ipcRenderer.send("notch:dragging", !!on),
   // пути к перетащенным файлам (в новых Electron File.path больше нет)
-  pathsOf: (files) => Array.from(files).map((f) => webUtils.getPathForFile(f)).filter(Boolean),
+  // FileList целиком через мостик не проходит — передаём по одному File, как в документации Electron
+  pathOf: (file) => { try { return webUtils.getPathForFile(file) || ""; } catch { return ""; } },
   drop: (paths, kind) => ipcRenderer.invoke("drop", paths, kind || null),
   decide: (id, choice) => ipcRenderer.invoke("decide", id, choice),
   undo: (id) => ipcRenderer.invoke("undo", id),
