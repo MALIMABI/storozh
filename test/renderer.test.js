@@ -11,7 +11,7 @@ const vm = require("vm");
 process.on("unhandledRejection", () => {});
 
 // каждое окно и имя, которое кладёт его preload
-for (const [file, bridge] of [["notch.js", "api"], ["cleanup.js", "binClean"], ["setup.js", "binClean"], ["about.js", "binAbout"]]) {
+for (const [file, bridge] of [["notch.js", "api"], ["cleanup.js", "binClean"], ["setup.js", "binClean"], ["about.js", "binAbout"], ["tour.js", "binTour"]]) {
   const code = fs.readFileSync(path.join(__dirname, "..", "renderer", file), "utf8");
   const ctx = vm.createContext({});
   // как делает contextBridge: свойство на самом глобальном объекте окна, неизменяемое
@@ -26,10 +26,10 @@ for (const [file, bridge] of [["notch.js", "api"], ["cleanup.js", "binClean"], [
   console.log(`  ✓ ${file} загружается рядом с мостиком preload`);
 }
 // превью на полке — data:-картинки; без img-src data: окно покажет «битую картинку»
-for (const f of ["notch", "cleanup", "setup", "about"]) {
+for (const f of ["notch", "cleanup", "setup", "about", "tour"]) {
   const js = fs.readFileSync(path.join(__dirname, "..", "renderer", f + ".js"), "utf8");
   const html = fs.readFileSync(path.join(__dirname, "..", "renderer", f + ".html"), "utf8");
   if (/<img src=|url\("data:/.test(js + html)) assert.match(html, /img-src[^;"]*data:/, `${f}.html: CSP не пускает data:-картинки`);
 }
 console.log("  ✓ CSP пускает картинки-превью");
-console.log("\n5 проверок прошло");
+console.log("\n6 проверок прошло");

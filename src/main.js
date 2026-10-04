@@ -138,7 +138,8 @@ function createNotch() {
     notch.showInactive();
     log("окно показано", why, notch.getBounds(), { visible: notch.isVisible() });
     // при запуске на пару секунд показываемся, чтобы было видно, что Bin на месте
-    setTimeout(() => send({ type: "hello", first: !store.state.settings.greeted }), 900);
+    // (до знакомства — без подсказки: её покажем, когда закончится тур)
+    setTimeout(() => send({ type: "hello", first: !!store.state.settings.tutorialSeen && !store.state.settings.greeted }), 900);
     if (!store.state.settings.greeted) { store.state.settings.greeted = true; store.changed(); }
   };
   notch.once("ready-to-show", () => reveal("ready-to-show"));
@@ -574,6 +575,49 @@ function openSetup() {
   setupWin.on("closed", () => { setupWin = null; });
 }
 
+/* ---------------- знакомство с Bin ---------------- */
+// При первом запуске: привет → чем занимаешься → главные функции. Потом — из меню «Как пользоваться Bin».
+
+let tourWin = null, tourWithProf = false;
+function openTour({ withProfessions = false } = {}) {
+  if (tourWin && !tourWin.isDestroyed()) { tourWin.show(); tourWin.focus(); return; }
+  tourWithProf = withProfessions;
+  tourWin = new BrowserWindow({
+    width: 780, height: 560, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    show: false, title: "Знакомство с Bin",
+    ...(isMac ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 }, backgroundColor: "#1e1e20" } : { backgroundColor: "#1c1c1e" }),
+    webPreferences: { preload: path.join(__dirname, "tour-preload.js"), contextIsolation: true, sandbox: false, nodeIntegration: false },
+  });
+  tourWin.webContents.on("console-message", (_e, level, message, line, source) => { if (level >= 2) log("знакомство:", { message, line, source: path.basename(source || "") }); });
+  tourWin.loadFile(path.join(__dirname, "..", "renderer", "tour.html"));
+  tourWin.once("ready-to-show", () => { tourWin.show(); bringToFront(tourWin); });
+  tourWin.on("closed", () => {
+    tourWin = null;
+    finishTour(false);
+  });
+}
+function finishTour(done) {
+  const st = store.state.settings;
+  if (!st.professions) applyProfessions(S.profile().ids);     // закрыл, не выбрав, — остаёмся на «Видео», больше не спрашиваем
+  if (!st.tutorialSeen) {
+    st.tutorialSeen = true;
+    store.changed();
+    log("знакомство", done ? "пройдено" : "закрыто");
+    setTimeout(() => send({ type: "hello", first: true }), 600);
+  }
+}
+ipcMain.handle("tour:info", () => ({
+  withProfessions: tourWithProf,
+  all: Prof.PROFESSIONS.map((p) => ({ id: p.id, name: p.name, desc: p.desc, example: p.example })),
+  chosen: store.state.settings.professions || S.profile().ids,
+  categories: S.categories(),
+  tempDays: tempDays(),
+  platform: process.platform,
+}));
+ipcMain.handle("tour:prof", (_e, ids) => { applyProfessions(ids); log("направления", S.profile().ids); return S.categories(); });
+ipcMain.handle("tour:done", () => { finishTour(true); if (tourWin && !tourWin.isDestroyed()) tourWin.close(); });
+ipcMain.handle("tour:cleanup", () => openCleanup());
+
 function applyProfessions(ids) {
   S.setProfessions(ids);
   store.state.settings.professions = S.profile().ids;
@@ -883,6 +927,7 @@ function updateTray() {
       label: "Запускать при входе", type: "checkbox", checked: !!st.openAtLogin,
       click: (item) => { st.openAtLogin = item.checked; store.changed(); applyLogin(); },
     },
+    { label: "Как пользоваться Bin", click: () => openTour() },
     { label: "О Bin и сообщить о проблеме…", click: () => openAbout() },
     { label: "Открыть журнал", click: () => { log("открыт журнал"); if (logFile) shell.showItemInFolder(logFile); } },
     { label: `Проверить обновления (сейчас ${app.getVersion()})`, click: () => checkUpdate({ manual: true }) },
@@ -937,7 +982,11 @@ app.whenReady().then(() => {
   createTray();
   createNotch();
   startWatcher();
-  if (!store.state.settings.professions) setTimeout(() => { try { openSetup(); } catch (e) { log("ОШИБКА окно направлений", e.stack); } }, 2500);   // первый запуск — спросим, чем занимаешься
+  // первый запуск — знакомство с выбором направлений; у тех, кто уже пользуется, — только функции
+  const firstRun = !store.state.settings.professions;
+  if (firstRun || !store.state.settings.tutorialSeen) {
+    setTimeout(() => { try { openTour({ withProfessions: firstRun }); } catch (e) { log("ОШИБКА окно знакомства", e.stack); } }, firstRun ? 2500 : 4000);
+  }   // первый запуск — спросим, чем занимаешься
   screen.on("display-metrics-changed", () => notch && place(current.w, current.h));
   screen.on("display-added", () => notch && place(idleSize().w, idleSize().h));
   screen.on("display-removed", () => notch && place(idleSize().w, idleSize().h));

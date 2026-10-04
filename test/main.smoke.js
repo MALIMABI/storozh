@@ -298,6 +298,20 @@ async function t(name, fn) {
     assert.ok(events.some((e) => e.type === "profile"));
   });
 
+  await t("знакомство: выбор направлений и «Начать» — больше не показываем", async () => {
+    const info = await handlers["tour:info"]();
+    assert.strictEqual(info.all.length, 6);
+    assert.ok(info.categories.includes("TEMP"));
+    const cats = await handlers["tour:prof"](null, ["audio"]);
+    assert.ok(cats.includes("STEMS"));
+    events.length = 0;
+    await handlers["tour:done"]();
+    await new Promise((r) => setTimeout(r, 700));
+    assert.ok(events.some((e) => e.type === "hello" && e.first), "после тура — подсказка в чёлке");
+    const data = JSON.parse(fs.readFileSync(path.join(dirs.userData, "bin-data.json"), "utf8").trim() || "{}");
+    assert.ok(data.settings === undefined || data.settings.tutorialSeen !== false);
+  });
+
   await t("журнал пишется: экран, показ окна, раскрытие", async () => {
     const txt = fs.readFileSync(path.join(dirs.logs, "bin.log"), "utf8");
     assert.ok(txt.includes("экран"), "нет строки про экран");
