@@ -625,6 +625,13 @@ function applyLogin() {
 
 /* ---------------- связь с окном ---------------- */
 
+// Пока над чёлкой тащат файл — разрешаем окну принимать фокус: на части macOS
+// неактивируемое окно не получает события перетаскивания.
+ipcMain.on("notch:dragging", (_e, on) => {
+  if (!notch || notch.isDestroyed() || !isMac) return;
+  try { notch.setFocusable(!!on); } catch (e) { log("focusable", e.message); }
+});
+
 ipcMain.on("notch:resize", (_e, w, h) => {
   if (!notch) return;
   if (w) log("чёлка раскрывается", { w, h });

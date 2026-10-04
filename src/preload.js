@@ -7,6 +7,7 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 contextBridge.exposeInMainWorld("api", {
   getState: () => ipcRenderer.invoke("state:get"),
   resize: (w, h) => ipcRenderer.send("notch:resize", w, h),
+  dragging: (on) => ipcRenderer.send("notch:dragging", !!on),
   // пути к перетащенным файлам (в новых Electron File.path больше нет)
   pathsOf: (files) => Array.from(files).map((f) => webUtils.getPathForFile(f)).filter(Boolean),
   drop: (paths, kind) => ipcRenderer.invoke("drop", paths, kind || null),

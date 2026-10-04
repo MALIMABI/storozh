@@ -89,6 +89,7 @@ function hideLater(ms) {
 
 async function showHover() {
   st = await bridge.getState();
+  if (mode !== "idle" && mode !== "hover") return;       // пока ждали — начали тащить файл или пришла карточка
   const modes = [["ask", "Спрашивать"], ["auto", "Сам"], ["off", "Выкл"]]
     .map(([m, t]) => `<button data-mode="${m}" class="${st.settings.downloads === m ? "on" : ""}">${t}</button>`).join("");
   const items = st.history.slice(0, 3).map((e) => `
@@ -130,8 +131,10 @@ function markHot(target) {
   lastHot = el;
 }
 
+let dragLogged = false;
 document.addEventListener("dragenter", (e) => {
   e.preventDefault();
+  if (!dragLogged) { dragLogged = true; console.log("drag: enter", [...(e.dataTransfer.types || [])].join(",")); }
   clearTimeout(leaveTimer);
   if (mode !== "drag") showDrag();
 });
@@ -145,10 +148,13 @@ document.addEventListener("dragover", (e) => {
 document.addEventListener("dragleave", (e) => {
   if (e.relatedTarget) return;                           // перешли между элементами внутри окна
   clearTimeout(leaveTimer);
-  leaveTimer = setTimeout(() => { if (mode === "drag") hide(); }, 140);
+  leaveTimer = setTimeout(() => { if (mode === "drag") { hide(); dragLogged = false; bridge.dragging(false); } }, 140);
 });
 document.addEventListener("drop", async (e) => {
   e.preventDefault();
+  dragLogged = false;
+  bridge.dragging(false);
+  console.log("drag: drop", e.dataTransfer.files.length);
   clearTimeout(leaveTimer);
   const el = e.target.closest && e.target.closest("[data-kind]");
   const kind = el ? el.dataset.kind : null;
@@ -251,9 +257,16 @@ island.addEventListener("click", (e) => {
 
 /* ---------- мышь ---------- */
 
-document.documentElement.addEventListener("mouseenter", () => {
+document.documentElement.addEventListener("mouseenter", (e) => {
   inside = true;
   clearTimeout(hideTimer);
+  if (e.buttons & 1) {
+    // мышь зажата — значит, к чёлке что-то тащат: сразу пилюли, а не «последние действия»
+    console.log("drag: mouse with button");
+    bridge.dragging(true);
+    if (mode !== "drag") showDrag();
+    return;
+  }
   if (mode === "idle") {
     clearTimeout(hoverTimer);
     hoverTimer = setTimeout(() => { if (inside && mode === "idle") showHover(); }, 180);
@@ -262,6 +275,7 @@ document.documentElement.addEventListener("mouseenter", () => {
 document.documentElement.addEventListener("mouseleave", () => {
   inside = false;
   clearTimeout(hoverTimer);
+  if (mode === "drag") { clearTimeout(leaveTimer); leaveTimer = setTimeout(() => { if (mode === "drag" && !inside) { hide(); bridge.dragging(false); } }, 400); }
   if (mode === "hover") hideLater(350);
   else if (mode === "card" && !asks.length) hideLater(1500);
 });
