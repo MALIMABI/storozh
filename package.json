@@ -1,7 +1,7 @@
 {
   "name": "bin",
   "productName": "Bin",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Bin — чёлка-приёмник для креативщиков: бросаешь файл, он сам уезжает в нужную папку (FOOTAGE, MUSIC, SOUND, LUTS…). Следит за Загрузками.",
   "main": "src/main.js",
   "author": "MILAMABI",
@@ -15,7 +15,7 @@
     "dist:win": "electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
-    "electron": "^38.2.0",
+    "electron": "^33.2.0",
     "electron-builder": "^25.1.8"
   },
   "build": {
