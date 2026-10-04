@@ -27,13 +27,14 @@ const ICONS = {
   HDRI: "M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zm0 2a4 4 0 0 1 0 8z",
   GCODE: "M4 2h8v4H4zm-1 5h10l-1 3H4zm2 4h6v3H5z",
   PROJECT: "M2 6h12v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1zm.2-1.5L13 2l.6 2.4L2.8 7z",
+  SHELF: "M2 9h12v5H2zm1 1.5v2h10v-2zM4 2h3v6H4zm4 1h3v5H8zm4-1h1.5v6H12z",
   DROP: "M7 1h2v8.2l2.6-2.6 1.4 1.4L8 13 3 8l1.4-1.4L7 9.2zM2 14h12v1.5H2z",
   WARN: "M8 1 15 14H1zm-1 5v4h2V6zm0 5v2h2v-2z",
   UNDO: "M5.5 3 1.5 7l4 4V8.2c3.5 0 6 .9 7.5 3.8-.6-4-3-6.6-7.5-7V3z",
 };
 const LABEL = { DOCS: "DOCS", PROJECT: "PROJECTS" };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const TINT = { DROP: "var(--ok)", WARN: "var(--err)", UNDO: "var(--SOUND)", PROJECT: "var(--PRESETS)" };
+const TINT = { SHELF: "#bf5af2", DROP: "var(--ok)", WARN: "var(--err)", UNDO: "var(--SOUND)", PROJECT: "var(--PRESETS)" };
 const ico = (kind) => `<span class="ico" style="--c:${TINT[kind] || `var(--${kind},var(--OTHER))`}"><svg viewBox="0 0 16 16"><path d="${ICONS[kind] || ICONS.OTHER}"/></svg></span>`;
 const pill = (kind, extra = "") => `<button class="pill ${extra}" data-kind="${kind}" style="--c:var(--${kind})"><i></i>${LABEL[kind] || kind}</button>`;
 
@@ -87,8 +88,10 @@ function hideLater(ms) {
 
 /* ---------- наведение: последние действия ---------- */
 
+let shelf = [];
 async function showHover() {
   st = await bridge.getState();
+  shelf = await bridge.shelf().catch(() => []);
   if (mode !== "idle" && mode !== "hover") return;       // пока ждали — начали тащить файл или пришла карточка
   const modes = [["ask", "Спрашивать"], ["auto", "Сам"], ["off", "Выкл"]]
     .map(([m, t]) => `<button data-mode="${m}" class="${st.settings.downloads === m ? "on" : ""}">${t}</button>`).join("");
@@ -104,8 +107,37 @@ async function showHover() {
       <div class="sub">Загрузки</div>
       <div class="modes" title="Что делать с новыми файлами в Загрузках">${modes}</div>
     </div>
-    ${items ? `<div class="list">${items}</div>` : `<div class="hint">Пока ничего не раскладывал</div>`}`, 500);
+    ${shelfBlock()}
+    ${items ? `<div class="list">${items}</div>` : shelf.length ? "" : `<div class="hint">Пока ничего не раскладывал</div>`}`, 500);
 }
+
+/* ---------- полка ---------- */
+
+function shelfBlock() {
+  if (!shelf.length) return "";
+  const tiles = shelf.slice(0, 7).map((f) => `
+    <div class="tile" draggable="true" data-shelf="${esc(f.path)}" title="${esc(f.name)} — перетащи, куда нужно">
+      ${f.icon ? `<img src="${f.icon}" alt="">` : ico("OTHER")}
+      <span>${esc(f.name)}</span>
+      <button class="del" data-shelf-del="${esc(f.path)}" title="Убрать с полки">×</button>
+    </div>`).join("");
+  const all = shelf.length > 1 ? `<div class="tile all" draggable="true" data-shelf-all title="Перетащи все сразу">
+      <b>${shelf.length}</b><span>все сразу</span></div>` : "";
+  return `
+    <div class="shelfhead"><div class="sub">Полка — перетащи файл, куда нужно</div><button class="x" data-shelf-clear>Очистить</button></div>
+    <div class="shelf">${tiles}${all}</div>`;
+}
+
+let draggingOut = false, outTimer = null;
+document.addEventListener("dragstart", (e) => {
+  const t = e.target.closest && e.target.closest("[data-shelf],[data-shelf-all]");
+  if (!t) return;
+  e.preventDefault();                                     // тащит система, а не браузер — так файл настоящий
+  draggingOut = true;
+  clearTimeout(outTimer);
+  outTimer = setTimeout(() => { draggingOut = false; }, 15000);
+  bridge.shelfDrag("shelfAll" in t.dataset ? shelf.map((f) => f.path) : [t.dataset.shelf]);
+});
 
 /* ---------- перетаскивание ---------- */
 
@@ -114,9 +146,15 @@ function showDrag() {
   const cats = (st.categories || []).map((k) => pill(k)).join("");
   show("drag", `
     <div class="drop">
-      <div class="zone" data-zone="auto">${ico("DROP")}
-        <div class="grow"><div class="title">Отпусти — разложу сам</div>
-        <div class="sub">или брось на нужную папку ниже</div></div>
+      <div class="zones">
+        <div class="zone" data-zone="auto">${ico("DROP")}
+          <div class="grow"><div class="title">Разложить</div>
+          <div class="sub">сам или на папку ниже</div></div>
+        </div>
+        <div class="zone shelfzone" data-zone="shelf">${ico("SHELF")}
+          <div class="grow"><div class="title">На полку</div>
+          <div class="sub">подержу, потом вытащишь</div></div>
+        </div>
       </div>
       <div class="cats">${cats}</div>
     </div>`, 580);
@@ -134,12 +172,14 @@ function markHot(target) {
 let dragLogged = false;
 document.addEventListener("dragenter", (e) => {
   e.preventDefault();
+  if (draggingOut) return;                                // это наш файл уходит с полки
   if (!dragLogged) { dragLogged = true; console.log("drag: enter", [...(e.dataTransfer.types || [])].join(",")); }
   clearTimeout(leaveTimer);
   if (mode !== "drag") showDrag();
 });
 document.addEventListener("dragover", (e) => {
   e.preventDefault();
+  if (draggingOut) return;
   clearTimeout(leaveTimer);
   // Finder разрешает «переместить», браузер и часть программ — только «скопировать»;
   // если предложить не то, macOS отменит бросок и файл улетит обратно
@@ -150,22 +190,32 @@ document.addEventListener("dragover", (e) => {
 });
 document.addEventListener("dragleave", (e) => {
   if (e.relatedTarget) return;                           // перешли между элементами внутри окна
+  if (draggingOut) { draggingOut = false; return; }       // файл с полки ушёл из чёлки
   clearTimeout(leaveTimer);
   leaveTimer = setTimeout(() => { if (mode === "drag") { hide(); dragLogged = false; bridge.dragging(false); } }, 140);
 });
 document.addEventListener("drop", async (e) => {
   e.preventDefault();
+  if (draggingOut) return;
   dragLogged = false;
   bridge.dragging(false);
   console.log("drag: drop", e.dataTransfer.files.length);
   clearTimeout(leaveTimer);
   const el = e.target.closest && e.target.closest("[data-kind]");
   const kind = el ? el.dataset.kind : null;
+  const toShelf = !!(e.target.closest && e.target.closest('[data-zone="shelf"]'));
   markHot(null);
   const files = Array.from(e.dataTransfer.files || []);
   const paths = files.map((f) => bridge.pathOf(f)).filter(Boolean);
   console.log("drag: paths", paths.length, "of", files.length);
   if (!paths.length) { showNote("Не получилось взять файл — попробуй перетащить из Finder", true); return; }
+  if (toShelf) {
+    await bridge.shelfAdd(paths);
+    mode = "idle";
+    await showHover();
+    hideLater(3500);
+    return;
+  }
   showBusy(paths.length > 1 ? `Раскладываю ${paths.length} шт.…` : "Раскладываю…");
   batch = { list: [], at: Date.now() };
   try { await bridge.drop(paths, kind); }
@@ -248,8 +298,11 @@ async function answer(choice) {
 /* ---------- клики ---------- */
 
 island.addEventListener("click", (e) => {
-  const t = e.target.closest("button,[data-reveal]");
+  const t = e.target.closest("button,[data-reveal],[data-shelf]");
   if (!t) return;
+  if (t.dataset.shelfDel) { bridge.shelfRemove(t.dataset.shelfDel); return; }
+  if ("shelfClear" in t.dataset) { bridge.shelfClear(); return; }
+  if (t.dataset.shelf) return bridge.reveal(t.dataset.shelf);
   if (t.dataset.reveal) return bridge.reveal(t.dataset.reveal);
   if (t.dataset.undo) { bridge.undo(t.dataset.undo); return; }
   if (t.dataset.mode) { bridge.setMode(t.dataset.mode); island.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b === t)); return; }
@@ -268,7 +321,7 @@ island.addEventListener("click", (e) => {
 document.documentElement.addEventListener("mouseenter", (e) => {
   inside = true;
   clearTimeout(hideTimer);
-  if (e.buttons & 1) {
+  if ((e.buttons & 1) && !draggingOut) {
     // мышь зажата — значит, к чёлке что-то тащат: сразу пилюли, а не «последние действия»
     console.log("drag: mouse with button");
     bridge.dragging(true);
@@ -299,6 +352,8 @@ bridge.onEvent((m) => {
   if (m.type === "mode" && st) st.settings.downloads = m.mode;
   if (m.type === "profile" && st) st.categories = m.categories;
   if (m.type === "peek") { showHover(); hideLater(6000); return; }
+  if (m.type === "dragout-done") { if (st && st.platform === "win32") setTimeout(() => { draggingOut = false; }, 300); return; }
+  if (m.type === "shelf") { if (mode === "hover") showHover(); return; }
   if (m.type === "remind") {
     if (mode !== "idle") return;
     show("card", `

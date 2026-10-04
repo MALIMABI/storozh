@@ -576,6 +576,69 @@ async function maybeRemind() {
   if (size > 2 * 1024 ** 3) send({ type: "remind", text: `Кэш занимает ${C.human(size)}`, size });
 }
 
+/* ---------------- полка ---------------- */
+// Полка — как буфер для файлов: бросил в чёлку «подержать», потом вытащил куда надо
+// (в Premiere, в другую папку, в Telegram). Файлы не двигаем — помним только путь.
+
+const SHELF_MAX = 30;
+const thumbs = new Map();
+function shelfList() {
+  const all = store.state.shelf || [];
+  const alive = all.filter((i) => fs.existsSync(i.path));
+  if (alive.length !== all.length) { store.state.shelf = alive; store.changed(); }
+  return alive;
+}
+async function thumbOf(p) {
+  if (thumbs.has(p)) return thumbs.get(p);
+  let url = "";
+  try {
+    if (nativeImage.createThumbnailFromPath && /\.(jpe?g|png|heic|heif|tiff?|gif|webp|psd|mov|mp4|m4v|pdf|cr3|cr2|nef|arw|dng)$/i.test(p)) {
+      const im = await nativeImage.createThumbnailFromPath(p, { width: 120, height: 120 });
+      if (im && !im.isEmpty()) url = im.toDataURL();
+    }
+  } catch { /* превью нет — возьмём значок */ }
+  if (!url) { try { url = (await app.getFileIcon(p, { size: "normal" })).toDataURL(); } catch { /* без значка */ } }
+  thumbs.set(p, url);
+  return url;
+}
+function shelfChanged() { store.changed(); send({ type: "shelf" }); updateTray(); }
+
+ipcMain.handle("shelf:get", async () => Promise.all(shelfList().map(async (i) => ({
+  path: i.path, name: path.basename(i.path), icon: await thumbOf(i.path),
+}))));
+ipcMain.handle("shelf:add", (_e, paths) => {
+  const shelf = store.state.shelf || (store.state.shelf = []);
+  for (const p of paths) {
+    if (!fs.existsSync(p)) continue;
+    const at = shelf.findIndex((i) => i.path === p);
+    if (at >= 0) shelf.splice(at, 1);
+    shelf.unshift({ path: p, at: Date.now() });
+  }
+  shelf.length = Math.min(shelf.length, SHELF_MAX);
+  log("на полку", { n: paths.length, всего: shelf.length });
+  shelfChanged();
+});
+ipcMain.handle("shelf:remove", (_e, p) => {
+  store.state.shelf = (store.state.shelf || []).filter((i) => i.path !== p);
+  thumbs.delete(p);
+  shelfChanged();
+});
+ipcMain.handle("shelf:clear", () => { store.state.shelf = []; thumbs.clear(); shelfChanged(); });
+// вытаскиваем файлы с полки: настоящее системное перетаскивание
+ipcMain.on("shelf:drag", (e, paths) => {
+  const files = (paths || []).filter((p) => fs.existsSync(p));
+  if (!files.length) return;
+  let icon = null;
+  try {
+    const url = thumbs.get(files[0]);
+    if (url) icon = nativeImage.createFromDataURL(url).resize({ width: 64 });
+  } catch { /* ниже запасной значок */ }
+  if (!icon || icon.isEmpty()) icon = nativeImage.createFromPath(asset(isMac ? "trayTemplate@2x.png" : "tray.png"));
+  try { e.sender.startDrag({ file: files[0], files, icon }); }
+  catch (err) { log("ОШИБКА перетаскивания с полки", err.message); }
+  e.sender.send("event", { type: "dragout-done" });
+});
+
 /* ---------------- обновления ---------------- */
 
 const U = require("./updater");
@@ -669,7 +732,7 @@ function updateTray() {
     ...(update ? [{ label: `Обновить до ${update.version}…`, click: () => installUpdate() }, { type: "separator" }] : []),
     { label: "Уборка…", click: () => openCleanup() },
     { label: `Направления: ${S.profile().ids.map((id) => Prof.byId(id).name).join(", ")}…`, click: () => openSetup() },
-    { label: "Показать чёлку", click: () => send({ type: "peek" }) },
+    { label: (store.state.shelf || []).length ? `Показать чёлку · на полке ${(store.state.shelf || []).length}` : "Показать чёлку", click: () => send({ type: "peek" }) },
     { type: "separator" },
     { label: "Новые файлы в Загрузках", enabled: false },
     { label: "Спрашивать, куда положить", type: "radio", checked: st.downloads === "ask", click: () => setMode("ask") },

@@ -80,7 +80,24 @@ body.flat .island{border-radius:0 0 22px 22px}
 .zone.hot{box-shadow:inset 0 0 0 1.5px rgba(48,209,88,.8),0 0 24px rgba(48,209,88,.25);
   background:radial-gradient(120% 140% at 50% 0%,rgba(48,209,88,.18),rgba(48,209,88,.03))}
 .zone .ico{--c:var(--ok)}
+.zones{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.zone.shelfzone .ico{--c:#bf5af2}
+.zone.shelfzone.hot{box-shadow:inset 0 0 0 1.5px rgba(191,90,242,.85),0 0 24px rgba(191,90,242,.3);
+  background:radial-gradient(120% 140% at 50% 0%,rgba(191,90,242,.2),rgba(191,90,242,.03))}
 .cats{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+
+/* полка */
+.shelfhead{display:flex;align-items:center;justify-content:space-between;margin-top:12px}
+.shelf{display:flex;gap:8px;margin-top:8px;overflow:hidden}
+.tile{position:relative;width:60px;flex:none;display:grid;justify-items:center;gap:4px;padding:6px 4px;border-radius:12px;
+  background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);cursor:grab;-webkit-user-drag:element}
+.tile:hover{background:rgba(255,255,255,.1)}
+.tile img{width:40px;height:40px;object-fit:cover;border-radius:6px;pointer-events:none}
+.tile span{font-size:9.5px;color:var(--muted);width:100%;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .del{position:absolute;top:-4px;right:-4px;width:18px;height:18px;border-radius:50%;border:0;padding:0;
+  background:#3a3a3c;color:#fff;font:600 12px/18px var(--font);opacity:0;transition:opacity .12s}
+.tile:hover .del{opacity:1}
+.tile.all b{width:40px;height:40px;display:grid;place-items:center;border-radius:6px;background:rgba(191,90,242,.25);color:#fff;font:700 15px var(--font)}
 .cats .pill{padding:7px 12px}
 
 /* история при наведении */

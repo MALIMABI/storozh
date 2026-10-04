@@ -18,6 +18,11 @@ contextBridge.exposeInMainWorld("api", {
   setMode: (mode) => ipcRenderer.invoke("mode:set", mode),
   openCleanup: (view) => ipcRenderer.invoke("cleanup:open", view),
   installUpdate: () => ipcRenderer.invoke("update:install"),
+  shelf: () => ipcRenderer.invoke("shelf:get"),
+  shelfAdd: (paths) => ipcRenderer.invoke("shelf:add", paths),
+  shelfRemove: (p) => ipcRenderer.invoke("shelf:remove", p),
+  shelfClear: () => ipcRenderer.invoke("shelf:clear"),
+  shelfDrag: (paths) => ipcRenderer.send("shelf:drag", paths),
   updateLater: () => ipcRenderer.invoke("update:later"),
   onEvent: (fn) => ipcRenderer.on("event", (_e, msg) => fn(msg)),
 });

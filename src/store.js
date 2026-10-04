@@ -13,6 +13,7 @@ const DEFAULTS = {
     roots: null,           // null — стандартные: ~/MEDIA, ~/Documents, ~/PROJECTS
   },
   history: [],             // последние действия, для отмены
+  shelf: [],               // полка: файлы «подержать», { path, at }
 };
 
 class Store {
@@ -23,6 +24,7 @@ class Store {
       const saved = JSON.parse(fs.readFileSync(this.file, "utf8"));
       this.state.settings = { ...this.state.settings, ...(saved.settings || {}) };
       this.state.history = Array.isArray(saved.history) ? saved.history : [];
+      this.state.shelf = Array.isArray(saved.shelf) ? saved.shelf : [];
     } catch { /* первый запуск */ }
     this.timer = null;
   }

@@ -27,6 +27,7 @@ const fakeElectron = {
     getPath: (n) => dirs[n],
     isPackaged: false,
     getVersion: () => "test",
+    getFileIcon: async () => ({ toDataURL: () => "data:image/png;base64,AA==" }),
     dock: { hide() {}, show() {} },
     on() {}, quit() {}, setLoginItemSettings() {},
   },
@@ -48,7 +49,10 @@ const fakeElectron = {
   },
   Tray: class { setToolTip() {} setContextMenu(m) { this.menu = m; } },
   Menu: { buildFromTemplate: (t) => t },
-  nativeImage: { createFromPath: () => ({ setTemplateImage() {} }) },
+  nativeImage: {
+    createFromPath: () => ({ setTemplateImage() {}, isEmpty: () => false }),
+    createFromDataURL: () => ({ resize() { return this; }, isEmpty: () => false }),
+  },
   dialog: { showOpenDialog: async () => ({ canceled: true }), showMessageBox: async () => ({ response: 1 }) },
   ipcMain: { handle: (ch, fn) => { handlers[ch] = fn; }, on: (ch, fn) => { handlers[ch] = fn; } },
 };
@@ -116,6 +120,27 @@ async function t(name, fn) {
     assert.strictEqual(st.hasNotch, MAC);
     assert.strictEqual(st.settings.downloads, "ask");
     assert.ok(st.categories.includes("LUTS"));
+  });
+
+  await t("полка: положил, файл на месте, вытаскивание, убрал", async () => {
+    const f = path.join(HOME, "Desktop", "ref.png");
+    fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, "png");
+    await handlers["shelf:add"](null, [f, f]);
+    let list = await handlers["shelf:get"]();
+    assert.strictEqual(list.length, 1);
+    assert.strictEqual(list[0].name, "ref.png");
+    assert.ok(list[0].icon.startsWith("data:"));
+    assert.ok(fs.existsSync(f), "с полкой файл никуда не уезжает");
+    let dragged = null;
+    handlers["shelf:drag"]({ sender: { startDrag: (o) => { dragged = o; }, send() {} } }, [f]);
+    assert.deepStrictEqual(dragged.files, [f]);
+    fs.unlinkSync(f);
+    assert.strictEqual((await handlers["shelf:get"]()).length, 0, "удалённый файл пропадает с полки");
+    fs.writeFileSync(f, "png");
+    await handlers["shelf:add"](null, [f]);
+    await handlers["shelf:remove"](null, f);
+    assert.strictEqual((await handlers["shelf:get"]()).length, 0);
+    fs.unlinkSync(f);
   });
 
   await t("бросил видео в чёлку → MEDIA/FOOTAGE/<месяц>", async () => {
