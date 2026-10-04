@@ -8,7 +8,7 @@ const Module = require("module");
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "storozh-main-"));
 const HOME = path.join(tmp, "home");
-const dirs = { downloads: path.join(HOME, "Downloads"), userData: path.join(tmp, "data"), logs: path.join(tmp, "logs") };
+const dirs = { desktop: path.join(HOME, "Desktop"), downloads: path.join(HOME, "Downloads"), userData: path.join(tmp, "data"), logs: path.join(tmp, "logs") };
 fs.mkdirSync(dirs.downloads, { recursive: true });
 fs.mkdirSync(path.join(HOME, ".Trash"), { recursive: true });
 process.env.HOME = HOME;                       // os.homedir() → наш временный дом
@@ -66,7 +66,7 @@ Object.assign(fakeElectron, {
   screen: screenImpl,
   shell: {
     trashItem: async (p) => fs.renameSync(p, path.join(HOME, ".Trash", path.basename(p))),
-    showItemInFolder() {}, openPath() {},
+    showItemInFolder() {}, openPath() {}, openExternal: async () => {},
   },
 });
 // FAKE_MAC=1 — проверить ветку macOS (окно на месте чёлки) на любой системе
@@ -120,6 +120,17 @@ async function t(name, fn) {
     assert.strictEqual(st.hasNotch, MAC);
     assert.strictEqual(st.settings.downloads, "ask");
     assert.ok(st.categories.includes("LUTS"));
+  });
+
+  await t("отчёт о проблеме: файл на Рабочем столе, с текстом и журналом, без пути к дому", async () => {
+    fs.mkdirSync(dirs.desktop, { recursive: true });
+    const r = await handlers["about:report"](null, "чёлка не раскрылась");
+    assert.ok(!r.error, r.error);
+    const txt = fs.readFileSync(path.join(dirs.desktop, r.name), "utf8");
+    assert.match(txt, /чёлка не раскрылась/);
+    assert.match(txt, /Журнал/);
+    assert.ok(!txt.includes(HOME), "путь к дому заменён на ~");
+    fs.unlinkSync(path.join(dirs.desktop, r.name));
   });
 
   await t("полка: положил, файл на месте, вытаскивание, убрал", async () => {

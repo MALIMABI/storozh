@@ -695,6 +695,76 @@ ipcMain.on("shelf:drag", (e, paths) => {
   e.sender.send("event", { type: "dragout-done" });
 });
 
+/* ---------------- «О Bin» и отчёт о проблеме ---------------- */
+
+const PKG = require("../package.json");
+const SUPPORT_TG = ((PKG.binSupport || {}).telegram || "").replace(/^@/, "");
+let aboutWin = null;
+function openAbout() {
+  if (aboutWin && !aboutWin.isDestroyed()) { aboutWin.show(); aboutWin.focus(); return; }
+  aboutWin = new BrowserWindow({
+    width: 560, height: 520, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    show: false, title: "О Bin",
+    ...(isMac ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 16 }, backgroundColor: "#1e1e20" } : { backgroundColor: "#1c1c1e" }),
+    webPreferences: { preload: path.join(__dirname, "about-preload.js"), contextIsolation: true, sandbox: false, nodeIntegration: false },
+  });
+  aboutWin.webContents.on("console-message", (_e, level, message) => { if (level >= 2) log("о программе:", message); });
+  aboutWin.loadFile(path.join(__dirname, "..", "renderer", "about.html"));
+  aboutWin.once("ready-to-show", () => { aboutWin.show(); bringToFront(aboutWin); });
+  aboutWin.on("closed", () => { aboutWin = null; });
+}
+
+const tilde = (t) => String(t).split(os.homedir()).join("~");
+async function buildReport(text) {
+  const st = store.state.settings;
+  const lines = [
+    "Bin — отчёт о проблеме",
+    `Когда: ${new Date().toLocaleString("ru-RU")}`,
+    `Версия: ${app.getVersion()} · Electron ${process.versions.electron}`,
+    `Система: ${process.platform} ${process.getSystemVersion ? process.getSystemVersion() : os.release()} · ${process.arch}`,
+    `Направления: ${S.profile().ids.join(", ")} · Загрузки: ${st.downloads}`,
+    "",
+    "— Что случилось —",
+    (text || "").trim() || "(не описано)",
+    "",
+  ];
+  // падения за неделю — отчёты macOS
+  if (isMac) {
+    const dir = path.join(os.homedir(), "Library", "Logs", "DiagnosticReports");
+    try {
+      const crashes = (await fsp.readdir(dir)).filter((n) => /^Bin/i.test(n))
+        .map((n) => ({ n, t: fs.statSync(path.join(dir, n)).mtimeMs })).filter((c) => Date.now() - c.t < 7 * 86400000)
+        .sort((a, b) => b.t - a.t);
+      lines.push(`— Падения за неделю: ${crashes.length} —`);
+      if (crashes[0]) lines.push((await fsp.readFile(path.join(dir, crashes[0].n), "utf8")).split("\n").slice(0, 80).join("\n"));
+      lines.push("");
+    } catch { /* нет доступа — не страшно */ }
+  }
+  lines.push("— Журнал (последнее) —");
+  try { lines.push((await fsp.readFile(logFile, "utf8")).split("\n").slice(-400).join("\n")); } catch { lines.push("(журнала нет)"); }
+  return tilde(lines.join("\n"));
+}
+
+ipcMain.handle("about:info", () => ({ version: app.getVersion(), platform: isMac ? "macOS" : "Windows", telegram: SUPPORT_TG }));
+ipcMain.handle("about:checkUpdate", () => checkUpdate({ manual: true }));
+ipcMain.handle("about:page", () => shell.openExternal(`https://github.com/${U.REPO}`));
+ipcMain.handle("about:log", () => { if (logFile) shell.showItemInFolder(logFile); });
+ipcMain.handle("about:report", async (_e, text) => {
+  try {
+    const stamp = new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", "-");
+    const name = `Bin — отчёт ${stamp}.txt`;
+    const file = path.join(app.getPath("desktop"), name);
+    await fsp.writeFile(file, await buildReport(text));
+    log("отчёт о проблеме сохранён");
+    shell.showItemInFolder(file);
+    if (SUPPORT_TG) setTimeout(() => shell.openExternal(`https://t.me/${SUPPORT_TG}`), 600);
+    return { name };
+  } catch (e) {
+    log("ОШИБКА отчёта", e.message);
+    return { error: e.message };
+  }
+});
+
 /* ---------------- обновления ---------------- */
 
 const U = require("./updater");
@@ -804,6 +874,7 @@ function updateTray() {
       label: "Запускать при входе", type: "checkbox", checked: !!st.openAtLogin,
       click: (item) => { st.openAtLogin = item.checked; store.changed(); applyLogin(); },
     },
+    { label: "О Bin и сообщить о проблеме…", click: () => openAbout() },
     { label: "Открыть журнал", click: () => { log("открыт журнал"); if (logFile) shell.showItemInFolder(logFile); } },
     { label: `Проверить обновления (сейчас ${app.getVersion()})`, click: () => checkUpdate({ manual: true }) },
     { label: "Выйти из Bin", role: "quit" },

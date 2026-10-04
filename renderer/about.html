@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>О Bin</title>
+<style>
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --display:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  --window:#f5f5f7; --group:#ffffff; --fg:#1d1d1f; --secondary:#6e6e73; --tertiary:#a1a1a6;
+  --separator:rgba(60,60,67,.14); --fill:rgba(118,118,128,.12); --accent:#007aff; --focus:rgba(0,122,255,.45); --ok:#34c759;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --window:#1c1c1e; --group:#2c2c2e; --fg:#f5f5f7; --secondary:#a1a1a6; --tertiary:#6e6e73;
+    --separator:rgba(255,255,255,.09); --fill:rgba(118,118,128,.24); --accent:#0a84ff; --focus:rgba(10,132,255,.55); --ok:#30d158;
+    color-scheme:dark;
+  }
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--window);color:var(--fg);font:13px/1.45 var(--font);-webkit-font-smoothing:antialiased;cursor:default;-webkit-user-select:none;user-select:none;overflow:hidden}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:8px}
+.drag{position:fixed;top:0;left:0;right:0;height:38px;-webkit-app-region:drag}
+.wrap{height:100%;display:flex;flex-direction:column;padding:44px 32px 24px;gap:18px}
+.head{display:flex;gap:18px;align-items:center}
+.head img{width:84px;height:84px;border-radius:20px}
+h1{margin:0;font:700 26px/1.1 var(--display);letter-spacing:-.015em}
+.badge{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);font:600 11px var(--font);vertical-align:middle}
+.ver{color:var(--secondary);margin-top:4px}
+.links{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.btn{border:0;border-radius:8px;padding:6px 14px;background:var(--fill);color:var(--fg);font:500 13px var(--font)}
+.btn:hover{filter:brightness(1.08)}
+.btn.primary{background:var(--accent);color:#fff;font-weight:600}
+.btn:disabled{opacity:.5}
+.card{background:var(--group);border-radius:14px;padding:16px 18px;display:grid;gap:10px}
+.card h2{margin:0;font:600 15px var(--display)}
+.card p{margin:0;color:var(--secondary)}
+textarea{width:100%;height:84px;resize:none;border:0;border-radius:10px;padding:10px 12px;background:var(--fill);color:var(--fg);font:13px/1.4 var(--font);-webkit-user-select:text;user-select:text}
+textarea::placeholder{color:var(--tertiary)}
+.row{display:flex;align-items:center;gap:10px}
+.grow{flex:1}
+.done{color:var(--ok);font-weight:600}
+.foot{margin-top:auto;color:var(--tertiary);font-size:11.5px;text-align:center}
+</style>
+</head>
+<body>
+<div class="drag"></div>
+<div class="wrap">
+  <div class="head">
+    <img src="icon.png" alt="">
+    <div>
+      <h1>Bin<span class="badge">бета</span></h1>
+      <div class="ver" id="ver">…</div>
+      <div class="links">
+        <button class="btn" id="update">Проверить обновления</button>
+        <button class="btn" id="page">Страница Bin</button>
+        <button class="btn" id="log">Журнал</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Что-то не так?</h2>
+    <p>Опиши, что делал и что пошло не так. Bin сохранит отчёт с журналом на Рабочий стол<span id="tgHint"></span>.
+       В журнале — названия файлов, которые Bin раскладывал, больше ничего.</p>
+    <textarea id="text" placeholder="Например: бросил .mov в чёлку — он уехал в MUSIC, а должен был в FOOTAGE"></textarea>
+    <div class="row">
+      <div class="grow" id="status"></div>
+      <button class="btn primary" id="send">Сохранить отчёт</button>
+    </div>
+  </div>
+
+  <div class="foot" id="copy">© 2026 MILAMABI. Все права защищены.</div>
+</div>
+<script src="about.js"></script>
+</body>
+</html>
