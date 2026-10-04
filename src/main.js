@@ -364,12 +364,39 @@ ipcMain.handle("clean:info", () => {
   return { platform: process.platform, vibrancy: false, home: os.homedir(), view: v };
 });
 
+// Осмотр — в отдельном процессе (utilityProcess). Падение там не роняет Bin.
+let lastPhase = "";
+function scanProgress(text) {
+  progress(text);
+  const phase = text.replace(/[\d/%]+.*$/, "").trim();
+  if (phase && phase !== lastPhase) { lastPhase = phase; log("осмотр:", text); }
+}
+function runScan(mediaRoot) {
+  const up = electron.utilityProcess;
+  if (!up) return C.scan({ onProgress: scanProgress, mediaRoot });
+  return new Promise((resolve, reject) => {
+    let finished = false;
+    const child = up.fork(path.join(__dirname, "scan-worker.js"), [], { serviceName: "Bin — осмотр", stdio: "ignore" });
+    child.on("message", (m) => {
+      if (m.type === "progress") scanProgress(m.text);
+      else if (m.type === "done") { finished = true; resolve(m.data); child.kill(); }
+      else if (m.type === "error") { finished = true; log("ОШИБКА осмотра", m.message); reject(new Error(m.message.split("\n")[0])); child.kill(); }
+    });
+    child.on("exit", (code) => {
+      if (finished) return;
+      log("ОШИБКА осмотр упал", { code, phase: lastPhase });
+      reject(new Error(`осмотр прервался на шаге «${lastPhase || "старт"}» — подробности в журнале`));
+    });
+    child.postMessage({ professions: S.profile().ids, mediaRoot });
+  });
+}
+
 ipcMain.handle("clean:scan", async () => {
   if (!scanning) {
     scanning = (async () => {
       const r = roots();
       const t0 = Date.now();
-      const data = await C.scan({ onProgress: progress, mediaRoot: r.media });
+      const data = await runScan(r.media);
       log("осмотр", { ms: Date.now() - t0, clean: data.clean.map((c) => [c.id, c.size]), tidy: data.tidy.length, projects: data.projects.length });
       lastScan = data;
       store.state.settings.lastScan = { at: data.at, size: data.clean.reduce((s, c) => s + c.size, 0) };

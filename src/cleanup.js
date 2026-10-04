@@ -211,32 +211,70 @@ const unescapeXml = (s) => s.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_, e) => (
 
 const MAX_READ = 300 * MB;
 
-async function readProjectText(pf) {
+// Проекты читаем потоком, кусками по 4 МБ: распакованный .prproj бывает в гигабайты,
+// целиком в память его тащить нельзя — так Bin падал на больших проектах.
+const CHUNK = 4 * MB;
+async function eachProjectText(pf, onText) {
   let st;
-  try { st = await fsp.stat(pf); } catch { return ""; }
-  if (st.isDirectory()) return "";                         // пакеты (Logic) — внутрь не читаем
-  if (st.size > MAX_READ) return "";
-  let data;
-  try { data = await fsp.readFile(pf); } catch { return ""; }
-  if (data[0] === 0x1f && data[1] === 0x8b) { try { data = zlib.gunzipSync(data); } catch { /* не gzip */ } }
-  // пути бывают и в UTF-8 (Premiere, Ableton, After Effects), и в UTF-16 (Cinema 4D, FL Studio)
-  return data.toString("utf8") + "\n" + data.toString("utf16le");
+  try { st = await fsp.stat(pf); } catch { return; }
+  if (st.isDirectory() || st.size > MAX_READ) return;       // пакеты (Logic) — внутрь не читаем
+  let gz = false;
+  try {
+    const fh = await fsp.open(pf, "r");
+    const head = Buffer.alloc(2);
+    await fh.read(head, 0, 2, 0);
+    await fh.close();
+    gz = head[0] === 0x1f && head[1] === 0x8b;
+  } catch { return; }
+  await new Promise((resolve) => {
+    let src = fs.createReadStream(pf, { highWaterMark: CHUNK });
+    const stream = gz ? src.pipe(zlib.createGunzip({ chunkSize: 1 * MB })) : src;
+    let tail8 = "", tail16 = "", odd = null, total = 0;
+    const done = () => { src.destroy(); resolve(); };
+    stream.on("data", (buf) => {
+      total += buf.length;
+      if (total > MAX_UNPACKED) { done(); return; }
+      // пути бывают и в UTF-8 (Premiere, Ableton, After Effects), и в UTF-16 (Cinema 4D, FL Studio)
+      const t8 = tail8 + buf.toString("utf8");
+      let b16 = odd ? Buffer.concat([odd, buf]) : buf;
+      odd = b16.length % 2 ? b16.subarray(b16.length - 1) : null;
+      if (odd) b16 = b16.subarray(0, b16.length - 1);
+      const t16 = tail16 + b16.toString("utf16le");
+      try { onText(t8); onText(t16); } catch { /* битый кусок — дальше */ }
+      tail8 = t8.slice(-1024); tail16 = t16.slice(-1024);
+    });
+    stream.on("end", done);
+    stream.on("error", done);
+    src.on("error", done);
+  });
+}
+const MAX_UNPACKED = 3 * 1024 * MB;
+
+// для совместимости: небольшой текст проекта целиком (только для мелких файлов)
+async function readProjectText(pf) {
+  const parts = [];
+  let len = 0;
+  await eachProjectText(pf, (t) => { if (len < 64 * MB) { parts.push(t); len += t.length; } });
+  return parts.join("\n");
 }
 
-async function projectRefs(projectFiles) {
+async function projectRefs(projectFiles, onProgress) {
   const paths = new Map();
   const names = new Map();
   const re = pathRe();
+  let i = 0;
   for (const pf of projectFiles) {
-    const text = await readProjectText(pf);
-    for (const m of text.matchAll(re)) {
-      const ref = unescapeXml(m[1]);
-      if (!paths.has(ref)) paths.set(ref, new Set());
-      paths.get(ref).add(pf);
-      const nm = path.basename(ref).toLowerCase();
-      if (!names.has(nm)) names.set(nm, new Set());
-      names.get(nm).add(pf);
-    }
+    if (onProgress && ++i % 5 === 0) onProgress(`Читаю проекты ${i}/${projectFiles.length}`);
+    await eachProjectText(pf, (text) => {
+      for (const m of text.matchAll(re)) {
+        const ref = unescapeXml(m[1]);
+        if (!paths.has(ref)) paths.set(ref, new Set());
+        paths.get(ref).add(pf);
+        const nm = path.basename(ref).toLowerCase();
+        if (!names.has(nm)) names.set(nm, new Set());
+        names.get(nm).add(pf);
+      }
+    });
   }
   return { paths, names };
 }
@@ -380,7 +418,7 @@ async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, med
   }
 
   onProgress("Читаю, какие файлы используются в проектах…");
-  const refs = await projectRefs(projects.flatMap((p) => p.projectFiles));
+  const refs = await projectRefs(projects.flatMap((p) => p.projectFiles), onProgress);
   const catalogs = await findCatalogFiles(files);
   if (catalogs.length) onProgress("Читаю каталоги Lightroom / Capture One…");
   refs.catalogRoots = await catalogRoots(catalogs);
