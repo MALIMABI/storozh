@@ -1,22 +1,24 @@
 {
   "name": "bin",
   "productName": "Bin",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Bin — чёлка-приёмник для креативщиков: бросаешь файл, он сам уезжает в нужную папку (FOOTAGE, MUSIC, SOUND, LUTS…). Следит за Загрузками.",
   "main": "src/main.js",
   "author": "MILAMABI",
-  "license": "UNLICENSED",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "scripts": {
     "start": "electron .",
     "test": "node test/sorter.test.js && node test/professions.test.js && node test/cleanup.test.js && node test/renderer.test.js && node test/updater.test.js && node test/main.smoke.js",
     "dist:mac-arm": "electron-builder --mac dmg --arm64 --publish never",
     "dist:mac-intel": "electron-builder --mac dmg --x64 --publish never",
-    "dist:win": "electron-builder --win nsis --x64 --publish never"
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "protect": "node scripts/protect.js"
   },
   "devDependencies": {
     "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^25.1.8",
+    "javascript-obfuscator": "^4.1.1"
   },
   "build": {
     "appId": "app.malimabi.bin",
@@ -24,7 +26,8 @@
     "files": [
       "src/**/*",
       "renderer/**/*",
-      "package.json"
+      "package.json",
+      "LICENSE"
     ],
     "extraResources": [
       {

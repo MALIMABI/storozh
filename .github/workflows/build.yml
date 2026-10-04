@@ -41,6 +41,16 @@ jobs:
             grep -E "✗|Error|Assertion|expected|actual|^ +at " test.log | head -25 | while IFS= read -r l; do echo "::error::$l"; done
             exit 1
           }
+      # код превращается в нечитаемый, и тесты прогоняются ещё раз — уже на защищённом
+      - name: Защита кода
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run protect
+          npm test 2>&1 | tee test-protected.log || {
+            grep -E "✗|Error|Assertion|^ +at " test-protected.log | head -25 | while IFS= read -r l; do echo "::error::после защиты: $l"; done
+            exit 1
+          }
       - run: npm run ${{ matrix.script }}
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -80,6 +90,14 @@ jobs:
           GH_TOKEN: ${{ secrets.BIN_RELEASES_TOKEN }}
         run: |
           if [ -z "$GH_TOKEN" ]; then echo "::warning::Нет секрета BIN_RELEASES_TOKEN — обновление не выложено"; exit 0; fi
+          # страница и лицензия в открытом репо — из папки release-repo
+          for f in README.md LICENSE; do
+            sha=$(gh api "repos/MILAMABI/bin/contents/$f" -q .sha 2>/dev/null || true)
+            remote=$(gh api "repos/MILAMABI/bin/contents/$f" -H "Accept: application/vnd.github.raw" 2>/dev/null || true)
+            if [ "$remote" != "$(cat "release-repo/$f")" ]; then
+              gh api -X PUT "repos/MILAMABI/bin/contents/$f" -f message="Обновить $f" -f content="$(base64 -w0 "release-repo/$f")" ${sha:+-f sha=$sha} >/dev/null && echo "обновлён $f"
+            fi
+          done
           V=$(node -p "require('./package.json').version")
           if gh release view "v$V" -R MILAMABI/bin >/dev/null 2>&1; then echo "v$V уже выложена"; exit 0; fi
           git log -1 --pretty=%B | grep -v -E '^(Co-Authored-By|Claude-Session):' > notes.txt
