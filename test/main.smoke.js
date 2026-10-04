@@ -187,10 +187,12 @@ async function t(name, fn) {
     assert.ok(fs.existsSync(path.join(dirs.downloads, "keep.pdf")));
   });
 
-  await t("недокачанный .crdownload не трогается", async () => {
+  await t("недокачанный .crdownload и «Не подтверждено…» не трогаются", async () => {
+    fs.writeFileSync(path.join(dirs.downloads, "Не подтверждено 174788.~"), "partial");
     fs.writeFileSync(path.join(dirs.downloads, "big.mov.crdownload"), "partial");
     await sleep(2500);
     assert.ok(fs.existsSync(path.join(dirs.downloads, "big.mov.crdownload")));
+    assert.ok(fs.existsSync(path.join(dirs.downloads, "Не подтверждено 174788.~")));
   });
 
   if (!process.env.FAKE_MAC) await t("режим «сам»: zip с паком LUT распаковался в LUTS, архив — в Корзину", async () => {

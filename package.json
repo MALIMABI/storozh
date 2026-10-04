@@ -1,7 +1,7 @@
 {
   "name": "storozh",
   "productName": "Сторож",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Сторож — чёлка-приёмник для креативщиков: бросаешь файл, он сам уезжает в нужную папку (FOOTAGE, MUSIC, SOUND, LUTS…). Следит за Загрузками.",
   "main": "src/main.js",
   "author": "MILAMABI",

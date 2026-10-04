@@ -26,10 +26,12 @@ body{display:flex;justify-content:center;align-items:flex-start}
 /* почти прозрачный фон: на полностью прозрачных местах macOS пропускает мышь насквозь,
    и чёлка не почувствовала бы ни наведения, ни перетаскивания */
 #catch{position:fixed;inset:0;background:rgba(0,0,0,.012)}
+body.open #catch{display:none}           /* раскрытая чёлка ловит мышь сама, лишний слой не нужен */
 
-.island{position:relative;width:100%;margin:0 0 14px;padding:calc(var(--bar) + 10px) 14px 14px;
+/* вокруг острова — прозрачные поля под тень, чтобы она не обрезалась краем окна */
+.island{position:relative;flex:none;margin:0 22px 22px;padding:calc(var(--bar) + 10px) 14px 14px;
   background:#000;border-radius:0 0 28px 28px;
-  box-shadow:0 10px 30px rgba(0,0,0,.45),inset 0 -1px 0 rgba(255,255,255,.08);
+  box-shadow:0 6px 14px rgba(0,0,0,.32),inset 0 -1px 0 rgba(255,255,255,.08);
   transform-origin:50% 0;animation:grow .32s cubic-bezier(.2,.9,.25,1.12)}
 .island.out{animation:shrink .18s cubic-bezier(.4,0,1,1) forwards}
 @keyframes grow{from{transform:scale(.42,.2);opacity:.2;border-radius:0 0 18px 18px}to{transform:none;opacity:1}}

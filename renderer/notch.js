@@ -40,6 +40,12 @@ let batch = { list: [], at: 0 };
 
 /* ---------- показать / спрятать ---------- */
 
+const PAD = 22;                // поля под тень — как margin у .island
+function fit() {
+  const w = parseInt(island.style.width, 10);
+  bridge.resize(w + PAD * 2, island.offsetHeight + PAD);
+}
+
 function show(next, html, width) {
   clearTimeout(hideTimer);
   mode = next;
@@ -50,8 +56,8 @@ function show(next, html, width) {
   if (!wasHidden) island.style.animation = "none";     // уже открыт — без повторной анимации
   else island.style.animation = "";
   island.style.width = width + "px";
-  const h = island.offsetHeight + 16;
-  bridge.resize(width, h);
+  document.body.classList.add("open");
+  fit();
 }
 
 function hide() {
@@ -63,6 +69,7 @@ function hide() {
   setTimeout(() => {
     if (mode !== "idle") return;
     island.hidden = true;
+    document.body.classList.remove("open");
     bridge.resize(0, 0);
   }, 180);
 }
@@ -207,8 +214,7 @@ function showOtherFolders() {
   acts.innerHTML = (st.categories || []).map((k) => pill(k, k === a.kind ? "hot" : "")).join("") +
     `<button class="pill quiet" data-skip>Оставить</button>`;
   acts.style.justifyContent = "center";
-  const h = island.offsetHeight + 16;
-  bridge.resize(parseInt(island.style.width, 10), h);
+  fit();
 }
 
 async function answer(choice) {

@@ -326,9 +326,11 @@ async function plan(p, roots = defaultRoots(), forced = null) {
 }
 
 // Файл ещё скачивается?
+// Файл ещё качается? Браузеры пишут во временные файлы с особыми именами.
 function isPartial(name) {
   const e = extOf(name);
-  return PARTIAL.includes(e) || name.endsWith(".download");
+  return PARTIAL.includes(e) || name.endsWith(".download") || name.endsWith("~") ||
+    /^(Unconfirmed|Не подтверждено|Неподтвержд)/i.test(name) || /\.(!ut|!qb|aria2|crswap|sb-[a-z0-9]+)$/i.test(name);
 }
 
 module.exports = {

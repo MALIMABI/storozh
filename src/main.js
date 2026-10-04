@@ -262,13 +262,20 @@ function startWatcher() {
 }
 
 // Ждём, пока файл докачается (размер перестанет меняться), и только потом раскладываем
-async function settle(full, name, seen, timers, last = -1, tries = 0) {
+// Раскладываем, только когда размер не меняется 3 проверки подряд (~6 с)
+// и рядом нет недокачанного файла с тем же именем.
+async function settle(full, name, seen, timers, last = -1, tries = 0, stable = 0) {
   timers.delete(name);
   if (!fs.existsSync(full) || seen.has(name)) return;
   let size;
   try { size = await S.sizeOf(full); } catch { return; }
-  if (size !== last && tries < 300) {
-    timers.set(name, setTimeout(() => settle(full, name, seen, timers, size, tries + 1), 2000));
+  const dir = path.dirname(full);
+  const stem = name.replace(/\.[^.]+$/, "");
+  let busy = false;
+  try { busy = fs.readdirSync(dir).some((n) => n !== name && S.isPartial(n) && n.startsWith(stem)); } catch { /* ок */ }
+  stable = size === last && size > 0 && !busy ? stable + 1 : 0;
+  if (stable < 3 && tries < 600) {
+    timers.set(name, setTimeout(() => settle(full, name, seen, timers, size, tries + 1, stable), 2000));
     return;
   }
   seen.add(name);
