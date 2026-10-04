@@ -588,23 +588,48 @@ function shelfList() {
   if (alive.length !== all.length) { store.state.shelf = alive; store.changed(); }
   return alive;
 }
+const VIDEO_RE = /\.(mov|mp4|m4v|mxf|avi|mkv|mts|webm|braw|r3d)$/i;
+const PREVIEW_RE = /\.(jpe?g|png|heic|heif|tiff?|gif|webp|psd|pdf|cr3|cr2|nef|arw|dng|mov|mp4|m4v|mxf|avi|mkv|mts|webm)$/i;
+// Превью через Quick Look (qlmanage) — как в Finder; понимает ProRes, HEVC и прочее видео,
+// на котором createThumbnailFromPath часто отдаёт пустую картинку
+function quickLookThumb(p) {
+  return new Promise((resolve) => {
+    const dir = path.join(os.tmpdir(), "Bin-thumbs", String(Date.now()) + Math.random().toString(36).slice(2, 6));
+    fs.mkdirSync(dir, { recursive: true });
+    execFile("qlmanage", ["-t", "-s", "240", "-o", dir, p], { timeout: 8000 }, () => {
+      let url = "";
+      try {
+        const png = fs.readdirSync(dir).find((n) => n.endsWith(".png"));
+        if (png) { const im = nativeImage.createFromPath(path.join(dir, png)); if (!im.isEmpty()) url = im.resize({ height: 120 }).toDataURL(); }
+      } catch { /* нет превью */ }
+      fs.rm(dir, { recursive: true, force: true }, () => {});
+      resolve(url);
+    });
+  });
+}
 async function thumbOf(p) {
-  if (thumbs.has(p)) return thumbs.get(p);
+  let key = p;
+  try { key = p + ":" + fs.statSync(p).mtimeMs; } catch { /* ок */ }
+  if (thumbs.has(key)) return thumbs.get(key);
   let url = "";
-  try {
-    if (nativeImage.createThumbnailFromPath && /\.(jpe?g|png|heic|heif|tiff?|gif|webp|psd|mov|mp4|m4v|pdf|cr3|cr2|nef|arw|dng)$/i.test(p)) {
-      const im = await nativeImage.createThumbnailFromPath(p, { width: 120, height: 120 });
-      if (im && !im.isEmpty()) url = im.toDataURL();
+  if (PREVIEW_RE.test(p)) {
+    if (isMac && VIDEO_RE.test(p)) url = await quickLookThumb(p);
+    if (!url) {
+      try {
+        const im = await nativeImage.createThumbnailFromPath(p, { width: 160, height: 120 });
+        if (im && !im.isEmpty()) url = im.toDataURL();
+      } catch { /* превью нет — возьмём значок */ }
     }
-  } catch { /* превью нет — возьмём значок */ }
-  if (!url) { try { url = (await app.getFileIcon(p, { size: "normal" })).toDataURL(); } catch { /* без значка */ } }
-  thumbs.set(p, url);
+    if (!url && isMac) url = await quickLookThumb(p);
+  }
+  if (!url) { try { url = (await app.getFileIcon(p, { size: "large" })).toDataURL(); } catch { /* без значка */ } }
+  thumbs.set(key, url);
   return url;
 }
 function shelfChanged() { store.changed(); send({ type: "shelf" }); updateTray(); }
 
 ipcMain.handle("shelf:get", async () => Promise.all(shelfList().map(async (i) => ({
-  path: i.path, name: path.basename(i.path), icon: await thumbOf(i.path),
+  path: i.path, name: path.basename(i.path), icon: await thumbOf(i.path), video: VIDEO_RE.test(i.path),
 }))));
 ipcMain.handle("shelf:add", (_e, paths) => {
   const shelf = store.state.shelf || (store.state.shelf = []);
@@ -620,7 +645,7 @@ ipcMain.handle("shelf:add", (_e, paths) => {
 });
 ipcMain.handle("shelf:remove", (_e, p) => {
   store.state.shelf = (store.state.shelf || []).filter((i) => i.path !== p);
-  thumbs.delete(p);
+  for (const k of [...thumbs.keys()]) if (k === p || k.startsWith(p + ":")) thumbs.delete(k);
   shelfChanged();
 });
 ipcMain.handle("shelf:clear", () => { store.state.shelf = []; thumbs.clear(); shelfChanged(); });
@@ -630,7 +655,7 @@ ipcMain.on("shelf:drag", (e, paths) => {
   if (!files.length) return;
   let icon = null;
   try {
-    const url = thumbs.get(files[0]);
+    const url = [...thumbs].find(([k]) => k === files[0] || k.startsWith(files[0] + ":"))?.[1];
     if (url) icon = nativeImage.createFromDataURL(url).resize({ width: 64 });
   } catch { /* ниже запасной значок */ }
   if (!icon || icon.isEmpty()) icon = nativeImage.createFromPath(asset(isMac ? "trayTemplate@2x.png" : "tray.png"));

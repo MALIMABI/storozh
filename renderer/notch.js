@@ -116,7 +116,7 @@ async function showHover() {
 function shelfBlock() {
   if (!shelf.length) return "";
   const tiles = shelf.slice(0, 7).map((f) => `
-    <div class="tile" draggable="true" data-shelf="${esc(f.path)}" title="${esc(f.name)} — перетащи, куда нужно">
+    <div class="tile${f.video ? " video" : ""}" draggable="true" data-shelf="${esc(f.path)}" title="${esc(f.name)} — перетащи, куда нужно">
       ${f.icon ? `<img src="${f.icon}" alt="">` : ico("OTHER")}
       <span>${esc(f.name)}</span>
       <button class="del" data-shelf-del="${esc(f.path)}" title="Убрать с полки">×</button>
