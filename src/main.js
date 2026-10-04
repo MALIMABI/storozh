@@ -3,7 +3,9 @@
  * © 2026 MILAMABI. Все права защищены. Проприетарное ПО.
  */
 // Главный процесс: окно-зона над чёлкой, трей, слежка за Загрузками, история и отмена.
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, shell, dialog } = require("electron");
+const electron = require("electron");
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, shell, dialog } = electron;
+try { if (electron.crashReporter) electron.crashReporter.start({ uploadToServer: false }); } catch {}
 const { execFile } = require("child_process");
 const fs = require("fs");
 const fsp = fs.promises;
@@ -334,7 +336,7 @@ function openCleanup(view) {
   cleanWin = new BrowserWindow({
     width: 960, height: 700, minWidth: 720, minHeight: 520, show: false, title: "Bin — Уборка",
     ...(isMac
-      ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 }, vibrancy: "sidebar", visualEffectState: "followWindow", backgroundColor: "#00000000" }
+      ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 }, backgroundColor: "#1e1e20" }
       : { backgroundColor: "#1c1c1e" }),
     webPreferences: { preload: path.join(__dirname, "cleanup-preload.js"), contextIsolation: true, sandbox: false, nodeIntegration: false },
   });
@@ -344,12 +346,11 @@ function openCleanup(view) {
   wc.on("render-process-gone", (_e, d) => log("ОШИБКА окно уборки упало", d));
   cleanWin.loadFile(path.join(__dirname, "..", "renderer", "cleanup.html"));
   cleanWin.once("ready-to-show", () => {
-    if (isMac && app.dock) app.dock.show();          // пока открыто окно — с иконкой в Доке, как обычная программа
     cleanWin.show();
+    bringToFront(cleanWin);
   });
   cleanWin.on("closed", () => {
     cleanWin = null;
-    if (isMac && app.dock) app.dock.hide();
   });
 }
 
@@ -360,7 +361,7 @@ function progress(text) {
 ipcMain.handle("clean:info", () => {
   const v = cleanWin && cleanWin.pendingView;
   if (cleanWin) cleanWin.pendingView = null;
-  return { platform: process.platform, vibrancy: isMac, home: os.homedir(), view: v };
+  return { platform: process.platform, vibrancy: false, home: os.homedir(), view: v };
 });
 
 ipcMain.handle("clean:scan", async () => {
@@ -484,6 +485,11 @@ ipcMain.handle("clean:archive", async (_e, root) => {
 
 /* ---------------- «Чем занимаешься?» ---------------- */
 
+// Без иконки в Доке живём за счёт LSUIElement; Док не дёргаем — переключение show/hide роняло Bin на свежих macOS.
+function bringToFront(win) {
+  try { if (isMac) app.focus({ steal: true }); win.focus(); } catch (e) { log("focus", e.message); }
+}
+
 let setupWin = null;
 function openSetup() {
   if (setupWin && !setupWin.isDestroyed()) { setupWin.show(); setupWin.focus(); return; }
@@ -491,17 +497,14 @@ function openSetup() {
     width: 760, height: 540, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
     show: false, title: "Bin — Чем занимаешься?",
     ...(isMac
-      ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 }, vibrancy: "under-window", visualEffectState: "active", backgroundColor: "#00000000" }
+      ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 }, backgroundColor: "#1e1e20" }
       : { backgroundColor: "#1c1c1e" }),
     webPreferences: { preload: path.join(__dirname, "cleanup-preload.js"), contextIsolation: true, sandbox: false, nodeIntegration: false },
   });
   setupWin.webContents.on("console-message", (_e, level, message, line, source) => { if (level >= 2) log("настройка:", { message, line, source: path.basename(source || "") }); });
   setupWin.loadFile(path.join(__dirname, "..", "renderer", "setup.html"));
-  setupWin.once("ready-to-show", () => { if (isMac && app.dock) app.dock.show(); setupWin.show(); });
-  setupWin.on("closed", () => {
-    setupWin = null;
-    if (isMac && app.dock && !(cleanWin && !cleanWin.isDestroyed())) app.dock.hide();
-  });
+  setupWin.once("ready-to-show", () => { setupWin.show(); bringToFront(setupWin); });
+  setupWin.on("closed", () => { setupWin = null; });
 }
 
 function applyProfessions(ids) {
@@ -518,7 +521,7 @@ ipcMain.handle("prof:get", () => ({
     caches: p.caches().map(([label]) => label), projects: [...new Set(Object.values(p.projects || {}))],
   })),
   chosen: store.state.settings.professions || null,
-  vibrancy: isMac, platform: process.platform,
+  vibrancy: false, platform: process.platform,
 }));
 ipcMain.handle("prof:set", (_e, ids) => {
   applyProfessions(ids);
@@ -625,14 +628,14 @@ ipcMain.handle("cleanup:open", (_e, view) => openCleanup(view));
 /* ---------------- запуск ---------------- */
 
 app.whenReady().then(() => {
-  if (isMac && app.dock) app.dock.hide();     // живём в чёлке и трее, без иконки в Доке
+  log("запуск", { version: app.getVersion(), electron: process.versions.electron, os: process.getSystemVersion ? process.getSystemVersion() : "" });
   store = new Store(app.getPath("userData"));
   S.setProfessions(store.state.settings.professions || ["video"]);
   applyLogin();
   createTray();
   createNotch();
   startWatcher();
-  if (!store.state.settings.professions) setTimeout(openSetup, 1200);   // первый запуск — спросим, чем занимаешься
+  if (!store.state.settings.professions) setTimeout(() => { try { openSetup(); } catch (e) { log("ОШИБКА окно направлений", e.stack); } }, 2500);   // первый запуск — спросим, чем занимаешься
   screen.on("display-metrics-changed", () => notch && place(current.w, current.h));
   screen.on("display-added", () => notch && place(idleSize().w, idleSize().h));
   screen.on("display-removed", () => notch && place(idleSize().w, idleSize().h));
