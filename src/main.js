@@ -91,6 +91,10 @@ function place(w, h) {
   }
 }
 
+// Уровень окна: над строкой меню, но не «заставка» — окна уровня screen-saver macOS
+// не считает местом, куда можно бросить файл (файл улетает обратно). Так же стоит NotchDrop.
+const TOP = isMac ? ["status", 8] : ["screen-saver"];
+
 function createNotch() {
   const s = idleSize();
   notch = new BrowserWindow({
@@ -114,7 +118,7 @@ function createNotch() {
     title: "Bin",
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: false, nodeIntegration: false },
   });
-  notch.setAlwaysOnTop(true, "screen-saver");
+  notch.setAlwaysOnTop(true, ...TOP);
   if (isMac) notch.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   const { d, bar, hasNotch } = geometry();
   log("запуск", { version: app.getVersion(), platform: process.platform, os: os.release() },
@@ -148,7 +152,7 @@ function createNotch() {
 function keepAlive() {
   if (!notch || notch.isDestroyed()) return createNotch();
   if (!notch.isVisible()) notch.showInactive();
-  if (!notch.isAlwaysOnTop()) notch.setAlwaysOnTop(true, "screen-saver");
+  if (!notch.isAlwaysOnTop()) notch.setAlwaysOnTop(true, ...TOP);
 }
 
 /* ---------------- раскладка ---------------- */
@@ -625,12 +629,7 @@ function applyLogin() {
 
 /* ---------------- связь с окном ---------------- */
 
-// Пока над чёлкой тащат файл — разрешаем окну принимать фокус: на части macOS
-// неактивируемое окно не получает события перетаскивания.
-ipcMain.on("notch:dragging", (_e, on) => {
-  if (!notch || notch.isDestroyed() || !isMac) return;
-  try { notch.setFocusable(!!on); } catch (e) { log("focusable", e.message); }
-});
+ipcMain.on("notch:dragging", (_e, on) => log("перетаскивание", on ? "началось" : "кончилось"));
 
 ipcMain.on("notch:resize", (_e, w, h) => {
   if (!notch) return;
