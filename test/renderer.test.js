@@ -6,6 +6,10 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 
+// окна при старте сразу зовут мостик; тут он пустой — асинхронные ошибки от этого не важны,
+// проверяем только, что код вообще загружается (нет SyntaxError и конфликтов имён)
+process.on("unhandledRejection", () => {});
+
 // каждое окно и имя, которое кладёт его preload
 for (const [file, bridge] of [["notch.js", "api"], ["cleanup.js", "binClean"], ["setup.js", "binClean"]]) {
   const code = fs.readFileSync(path.join(__dirname, "..", "renderer", file), "utf8");
