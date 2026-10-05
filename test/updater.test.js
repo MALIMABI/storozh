@@ -30,6 +30,11 @@ const fakeFetch = (json, status = 200) => async () => ({ status, ok: status < 40
     assert.strictEqual(U.pickAsset(assets, "darwin", "x64").name, "Bin-0.5.0-x64.dmg");
     assert.strictEqual(U.pickAsset(assets, "win32", "x64").name, "Bin-Setup-0.5.0.exe");
     assert.strictEqual(U.pickAsset([], "darwin", "arm64"), null);
+    // новые понятные имена: их находят и старые версии (по окончанию arm64.dmg / Intel.dmg / .exe)
+    const named = [{ name: "Bin-1.0.0-macOS-Apple-Silicon-arm64.dmg" }, { name: "Bin-1.0.0-macOS-Intel.dmg" }, { name: "Bin-1.0.0-Windows-Setup.exe" }];
+    assert.strictEqual(U.pickAsset(named, "darwin", "arm64").name, "Bin-1.0.0-macOS-Apple-Silicon-arm64.dmg");
+    assert.strictEqual(U.pickAsset(named, "darwin", "x64").name, "Bin-1.0.0-macOS-Intel.dmg");
+    assert.strictEqual(U.pickAsset(named, "win32", "x64").name, "Bin-1.0.0-Windows-Setup.exe");
   });
   await t("заметки без служебных строк", () => {
     assert.strictEqual(U.notesOf("Bin 0.5.0: обновления\n\nCo-Authored-By: X\nClaude-Session: y"), "Bin 0.5.0: обновления");
