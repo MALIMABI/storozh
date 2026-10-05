@@ -288,6 +288,26 @@ async function t(name, fn) {
     assert.ok(fs.existsSync(path.join(HOME, "Desktop", "old_clip.mp4")));
   });
 
+  await t("Уборка: внешний диск — выбор, осмотр, разбор в MEDIA на диске и возврат", async () => {
+    const D = path.join(HOME, "..", "FakeSSD");
+    fs.mkdirSync(D, { recursive: true });
+    const clip = path.join(D, "stray clip.mp4"); fs.writeFileSync(clip, "video");
+    const t0 = new Date(Date.now() - 40 * 86400000); fs.utimesSync(clip, t0, t0);
+    let list = await handlers["clean:setDisk"](null, D, true);
+    assert.ok(list.some((d) => d.path === D && d.on && d.mounted), "диск не выбран");
+    const r = await handlers["clean:scan"]();
+    const item = r.data.tidy.find((i) => i.src === clip);
+    assert.ok(item && item.disk === "FakeSSD", "нет файла с диска в разборе");
+    const r2 = await handlers["clean:tidy"](null, [{ src: clip, kind: "FOOTAGE" }]);
+    assert.strictEqual(r2.moved, 1);
+    assert.ok(!fs.existsSync(clip));
+    assert.ok(fs.existsSync(path.join(D, "MEDIA", "FOOTAGE")), "уехал не в MEDIA на диске");
+    await handlers["clean:undoBatch"](null, r2.batch);
+    assert.ok(fs.existsSync(clip), "не вернулся");
+    list = await handlers["clean:setDisk"](null, D, false);
+    assert.ok(!list.some((d) => d.path === D), "диск не снят");
+  });
+
   await t("первый запуск: спрашиваем направления; выбор меняет пилюли", async () => {
     const info = await handlers["prof:get"]();
     assert.strictEqual(info.all.length, 6);

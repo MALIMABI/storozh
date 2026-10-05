@@ -6,7 +6,8 @@
 const bin = window.binClean;            // не «api»: имена из preload заняты мостиком
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const short = (p) => (state.home ? p.replace(state.home, "~") : p);
+// ~/… для дома, «SSD/…» для внешних дисков
+const short = (p) => (state.home ? p.replace(state.home, "~") : p).replace(/^\/Volumes\//, "");
 function human(n) {
   const u = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
   let i = 0;
@@ -23,7 +24,7 @@ const days = (n) => {
   return `${n} ${w}`;
 };
 
-const state = { view: "clean", data: null, scanning: false, progress: "", running: {}, sel: { clean: new Set(), tidy: new Map(), proj: new Set() }, open: new Set(), home: "", busy: false };
+const state = { place: "mac", disks: [], view: "clean", data: null, scanning: false, progress: "", running: {}, sel: { clean: new Set(), tidy: new Map(), proj: new Set() }, open: new Set(), home: "", busy: false };
 
 /* ---------- навигация ---------- */
 
@@ -50,6 +51,7 @@ async function scan() {
   state.scanning = true;
   state.progress = "Начинаю…";
   render();
+  renderDisks();
   try {
     const res = await bin.scan();
     state.data = res.data;
@@ -57,12 +59,15 @@ async function scan() {
     state.home = res.home;
     // по умолчанию всё отмечено, кроме того, что сейчас нельзя
     state.sel.clean = new Set(res.data.clean.filter((c) => !blocked(c)).map((c) => c.id));
-    state.sel.tidy = new Map(res.data.tidy.filter((i) => !i.skip).map((i) => [i.src, i.kind]));
+    // по умолчанию: всё с Мака и файлы с дисков; папки на дисках — на выбор человека
+    state.sel.tidy = new Map(res.data.tidy.filter((i) => !i.skip && !(i.disk && i.isDir)).map((i) => [i.src, i.kind]));
+    if (state.place !== "mac" && !res.data.tidy.some((i) => i.disk === state.place)) state.place = "mac";
   } catch (e) {
     toast("Не получилось осмотреть: " + e.message, 8000);
   }
   state.scanning = false;
   render();
+  renderDisks();
 }
 bin.onProgress((text) => {
   state.progress = text;
@@ -90,7 +95,7 @@ function render() {
   if (state.scanning || !d) {
     $("subtitle").textContent = "";
     v.innerHTML = `<div class="loading"><span class="spin"></span><div id="progress">${esc(state.progress || "Смотрю диск…")}</div>
-      <div class="note">Первый раз может занять пару минут — Bin читает все папки и проекты.</div></div>`;
+      <div class="note">Первый раз может занять пару минут — Bin читает все папки и проекты${(state.disks || []).some((d) => d.on && d.mounted) ? ", большие диски — дольше" : ""}.</div></div>`;
     return;
   }
   ({ clean: renderClean, tidy: renderTidy, projects: renderProjects })[state.view](v, bar);
@@ -160,14 +165,26 @@ const TIDY_ORDER = ["FOOTAGE", "RAW", "MUSIC", "SOUND", "STEMS", "LOOPS", "MIDI"
 const KIND_NAME = { DOCS: "Документы", OTHER: "Прочее", EMPTY: "Пустые папки → в Корзину", PROJECT: "Проекты", TRASH: "В Корзину", TEMP: "Временное — скриншоты, записи экрана, звуки под рилс" };
 const OPT_NAME = { TRASH: "В Корзину" };
 
+// вкладки «Мак / диски» — когда в осмотре есть диски
+function placesBar(all) {
+  const ds = (state.data.disks || []).map((d) => d.name);
+  if (!ds.length) return "";
+  const count = (pl) => all.filter((i) => (i.disk || "mac") === pl && !i.skip).length;
+  return `<div class="places">${["mac", ...ds].map((pl) => `<button data-place="${esc(pl)}" aria-pressed="${state.place === pl}">${esc(pl === "mac" ? "Мак" : pl)} · ${count(pl)}</button>`).join("")}</div>`;
+}
+
 function renderTidy(v, bar) {
-  const items = state.data.tidy;
+  const all = state.data.tidy;
+  const items = all.filter((i) => (i.disk || "mac") === state.place);
   const todo = items.filter((i) => !i.skip);
   const skip = items.filter((i) => i.skip);
-  $("subtitle").textContent = "Рабочий стол и Загрузки → MEDIA, Документы";
+  const onDisk = state.place !== "mac";
+  $("subtitle").textContent = onDisk ? `Бесхозное на «${state.place}» → MEDIA на том же диске` : "Рабочий стол и Загрузки → MEDIA, Документы";
+  const places = placesBar(all);
   if (!todo.length) {
-    v.innerHTML = `<div class="empty"><b>Порядок 👌</b>На Рабочем столе и в Загрузках разбирать нечего.</div>` +
+    v.innerHTML = places + `<div class="empty"><b>Порядок 👌</b>${onDisk ? "На этом диске разбирать нечего." : "На Рабочем столе и в Загрузках разбирать нечего."}</div>` +
       (skip.length ? skipBlock(skip) : "");
+    renderTidyBar(bar, all);
     return;
   }
   const groups = {};
@@ -175,7 +192,8 @@ function renderTidy(v, bar) {
     const k = state.sel.tidy.get(i.src) || i.kind;
     (groups[k] = groups[k] || []).push(i);
   }
-  v.innerHTML = `<div class="group">${TIDY_ORDER.filter((k) => groups[k]).map((k) => `
+  v.innerHTML = places + (onDisk ? `<div class="note">Проекты и всё, что в них используется, остаются на месте. Файлы отмечены сразу, папки — на твой выбор: они переедут целиком.</div>` : "") +
+    `<div class="group">${TIDY_ORDER.filter((k) => groups[k]).map((k) => `
       <h3><span class="dot" style="--c:var(--${k});display:inline-block;margin-right:6px;width:8px;height:8px"></span>${esc(KIND_NAME[k] || k)} · ${groups[k].length}</h3>
       ${groups[k].map((i) => {
         const chosen = state.sel.tidy.get(i.src);
@@ -186,13 +204,18 @@ function renderTidy(v, bar) {
         const choice = opts.length ? `<select class="kind" style="--c:var(--${cur})" data-kind="${esc(i.src)}">${opts.map((c) => `<option value="${c}" ${c === cur ? "selected" : ""}>${OPT_NAME[c] || c}</option>`).join("")}</select>` : "";
         return `<div class="row">
           <input type="checkbox" data-tidy="${esc(i.src)}" ${state.sel.tidy.has(i.src) ? "checked" : ""}>
-          <div class="grow"><div class="title">${esc(i.name)}</div><div class="meta">→ ${esc(destLabel(i))}</div></div>
+          <div class="grow"><div class="title">${esc(i.name)}</div><div class="meta">${i.disk ? esc(short(i.src.slice(0, i.src.length - i.name.length - 1)) || "") + " " : ""}→ ${esc(destLabel(i))}</div></div>
           ${choice}<div class="size">${human(i.size)}</div></div>`;
       }).join("")}`).join("")}
     </div>` + (skip.length ? skipBlock(skip) : "");
+  renderTidyBar(bar, all);
+}
+
+function renderTidyBar(bar, all) {
   const n = state.sel.tidy.size;
+  if (!n && !state.lastBatch) return;
   bar.hidden = false;
-  bar.innerHTML = `<div class="grow">Выбрано: ${n} · ${human(todo.filter((i) => state.sel.tidy.has(i.src)).reduce((s, i) => s + i.size, 0))}</div>
+  bar.innerHTML = `<div class="grow">Выбрано: ${n} · ${human(all.filter((i) => state.sel.tidy.has(i.src)).reduce((s, i) => s + i.size, 0))}</div>
     ${state.lastBatch ? `<button class="btn" id="undoTidy">Вернуть как было</button>` : ""}
     <button class="btn primary" id="doTidy" ${!n || state.busy ? "disabled" : ""}>Разложить</button>`;
   $("doTidy").onclick = async () => {
@@ -239,7 +262,7 @@ const STATUS = { active: "в работе", cooling: "остывает", archive
 function renderProjects(v, bar) {
   const ps = state.data.projects;
   $("subtitle").textContent = "Свежесть — по последнему изменению живых файлов, без кэша и автосейвов";
-  if (!ps.length) { v.innerHTML = `<div class="empty"><b>Проектов не нашёл</b>Bin ищет в PROJECTS, Фильмах, Документах, на Рабочем столе и в Загрузках.</div>`; return; }
+  if (!ps.length) { v.innerHTML = `<div class="empty"><b>Проектов не нашёл</b>Bin ищет в PROJECTS, Фильмах, Документах, на Рабочем столе, в Загрузках и на дисках, отмеченных слева.</div>`; return; }
   for (const r of [...state.sel.proj]) if (!ps.some((p) => p.path === r)) state.sel.proj.delete(r);
   const groups = ["archive", "cooling", "active"].map((s) => [s, ps.filter((p) => p.status === s)]).filter(([, l]) => l.length);
   v.innerHTML = groups.map(([s, list]) => `
@@ -248,7 +271,7 @@ function renderProjects(v, bar) {
         <input type="checkbox" data-proj="${esc(p.path)}" ${state.sel.proj.has(p.path) ? "checked" : ""}>
         <span class="dot status-${p.status}"></span>
         <div class="grow"><div class="title"><button class="link" data-reveal="${esc(p.path)}" title="${esc(short(p.path))} — показать в Finder">${esc(p.name)}</button></div>
-          <div class="meta">${esc(p.apps.join(", "))} · ${p.age === 0 ? "сегодня" : days(p.age) + " назад"}${p.cache + p.proxies ? ` · кэш и прокси ${human(p.cache + p.proxies)}` : ""}</div>
+          <div class="meta">${p.disk ? `${esc(p.disk)} · ` : ""}${esc(p.apps.join(", "))} · ${p.age === 0 ? "сегодня" : days(p.age) + " назад"}${p.cache + p.proxies ? ` · кэш и прокси ${human(p.cache + p.proxies)}` : ""}</div>
           ${p.usedBy && p.usedBy.length ? `<div class="meta warn">Его файлы нужны: ${esc(p.usedBy.join(", "))}</div>` : ""}</div>
         <div class="size">${human(p.total)}</div>
         ${p.status !== "active" ? `<button class="btn sm" data-archive="${esc(p.path)}">В архив…</button>` : ""}
@@ -278,6 +301,25 @@ async function trashProjects(roots) {
   await scan();
 }
 
+/* ---------- диски ---------- */
+
+function renderDisks() {
+  const el = $("disks");
+  const list = state.disks;
+  el.innerHTML = `<h4>Где смотреть</h4>
+    <label><input type="checkbox" checked disabled><span>Этот Мак</span></label>
+    ${list.map((d) => `<label class="${d.mounted ? "" : "off"}" title="${esc(d.path)}">
+      <input type="checkbox" data-disk="${esc(d.path)}" ${d.on ? "checked" : ""} ${state.scanning ? "disabled" : ""}>
+      <span>${esc(d.name)}</span><small>${d.mounted ? (d.free != null ? human(d.free) + " своб." : "") : "не подключён"}</small></label>`).join("")}
+    ${list.length ? "" : `<div class="note" style="padding:0 10px">Подключи SSD или флешку — появится тут</div>`}
+    <button class="add" id="addFolder" ${state.scanning ? "disabled" : ""}>+ Папка…</button>`;
+}
+async function loadDisks() {
+  try { state.disks = await bin.disks(); } catch { state.disks = []; }
+  renderDisks();
+}
+setInterval(() => { if (!state.scanning) loadDisks(); }, 5000);   // подключили или вынули диск
+
 /* ---------- клики ---------- */
 
 document.addEventListener("change", (e) => {
@@ -290,12 +332,23 @@ document.addEventListener("change", (e) => {
   }
   if (t.dataset.kind) { state.sel.tidy.set(t.dataset.kind, t.value); render(); }
   if ("tempDays" in t.dataset) { state.tempDays = +t.value; bin.setTempDays(+t.value).then(() => scan()); return; }
+  if (t.dataset.disk) {
+    bin.setDisk(t.dataset.disk, t.checked).then((list) => { state.disks = list; renderDisks(); scan(); });
+    return;
+  }
   if (t.dataset.proj) { t.checked ? state.sel.proj.add(t.dataset.proj) : state.sel.proj.delete(t.dataset.proj); render(); }
 });
 
 document.addEventListener("click", async (e) => {
   const t = e.target.closest("button");
   if (!t) return;
+  if (t.id === "addFolder") {
+    const r = await bin.addFolder();
+    state.disks = r.list; renderDisks();
+    if (!r.cancelled) scan();
+    return;
+  }
+  if (t.dataset.place) { state.place = t.dataset.place; render(); return; }
   if (t.dataset.open) { state.open.has(t.dataset.open) ? state.open.delete(t.dataset.open) : state.open.add(t.dataset.open); render(); }
   if (t.dataset.reveal) bin.reveal(t.dataset.reveal);
   if (t.dataset.trashProj) return trashProjects([t.dataset.trashProj]);
@@ -322,5 +375,6 @@ document.addEventListener("click", async (e) => {
     document.querySelectorAll(".nav button").forEach((x) => x.toggleAttribute("aria-current", x.dataset.view === info.view));
     document.querySelectorAll(".nav button[aria-current]").forEach((x) => x.setAttribute("aria-current", "page"));
   }
+  await loadDisks();
   scan();
 })();

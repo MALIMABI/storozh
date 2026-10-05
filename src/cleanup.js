@@ -43,6 +43,44 @@ function defaultRoots() {
   return roots;
 }
 
+// Внешние диски и флешки: на Маке — /Volumes (кроме системного), на Windows — буквы кроме C:
+const SYSTEM_VOLUMES = new Set(["Recovery", "Preboot", "VM", "Update", "Data", "com.apple.TimeMachine.localsnapshots"]);
+function listDisks() {
+  const out = [];
+  const add = (p, name) => {
+    try {
+      const s = fs.statfsSync ? fs.statfsSync(p) : null;
+      out.push({ path: p, name, free: s ? s.bavail * s.bsize : null, total: s ? s.blocks * s.bsize : null });
+    } catch { /* не читается — пропускаем */ }
+  };
+  if (isMac) {
+    let names = [];
+    try { names = fs.readdirSync("/Volumes"); } catch { /* ок */ }
+    for (const n of names) {
+      if (n.startsWith(".") || SYSTEM_VOLUMES.has(n)) continue;
+      const p = path.join("/Volumes", n);
+      try { if (fs.realpathSync(p) === "/") continue; } catch { continue; }    // системный диск — это и есть Мак
+      add(p, n);
+    }
+  } else if (isWin) {
+    const sys = (process.env.SystemDrive || "C:").toUpperCase();
+    for (const l of "DEFGHIJKLMNOPQRSTUVWXYZ") {
+      const d = l + ":";
+      if (d === sys) continue;
+      if (fs.existsSync(d + "\\")) add(d + "\\", `Диск ${d}`);
+    }
+  }
+  return out;
+}
+
+// Папки на внешних дисках, куда Bin внутрь не смотрит
+const DISK_SKIP = new Set(["$RECYCLE.BIN", "System Volume Information", "Архив проектов", "Backups.backupdb", "lost+found"]);
+// Корни для раскладки на диске: всё остаётся на том же диске
+function diskRoots(disk) {
+  return { media: path.join(disk, "MEDIA"), docs: path.join(disk, "Documents"), projects: path.join(disk, "PROJECTS") };
+}
+const diskOf = (p, disks) => disks.find((d) => under(p, d.replace(/[\\/]+$/, "")) || p.startsWith(d));
+
 function globalCaches() {
   return S.profile().caches().filter(([, p]) => p && fs.existsSync(p));
 }
@@ -63,14 +101,16 @@ const skipDirName = (n) => n.startsWith(".") || SKIP_SUFFIX.some((s) => n.toLowe
 /* ---------- обход файлов ---------- */
 
 // Один проход по всем папкам: файлы с размером и датой. Служебное пропускаем.
-async function collect(roots, onProgress, signal, found = { innerCaches: [] }) {
+async function collect(roots, onProgress, signal, found = { innerCaches: [] }, disks = []) {
   const files = [];
   const prof = S.profile();
   const packages = new Set(Object.keys(prof.projects).concat(prof.packages));
   const seen = new Set();
   const ex = excluded();
+  for (const d of disks) ex.add(path.join(d, "MEDIA"));                  // уже разложенное на диске
   for (const base of roots) {
     const stack = [base];
+    const vol = disks.includes(base) ? base : "";                          // на каком диске: "" — Мак
     let n = 0;
     while (stack.length) {
       if (signal && signal.aborted) throw new Error("отменено");
@@ -90,10 +130,10 @@ async function collect(roots, onProgress, signal, found = { innerCaches: [] }) {
           if (packages.has(pext)) {
             let st;
             try { st = await fsp.stat(full); } catch { continue; }
-            files.push({ path: full, size: 0, mtime: st.mtimeMs, base, pkg: true });
+            files.push({ path: full, size: 0, mtime: st.mtimeMs, base, vol, pkg: true });
             continue;
           }
-          if (skipDirName(e.name) || ex.has(full) || AUTOSAVE_DIRS.has(e.name) || CACHE_DIRS.has(e.name) || PROXY_DIRS.has(e.name)) continue;
+          if (skipDirName(e.name) || ex.has(full) || DISK_SKIP.has(e.name) || AUTOSAVE_DIRS.has(e.name) || CACHE_DIRS.has(e.name) || PROXY_DIRS.has(e.name)) continue;
           stack.push(full);
         } else if (e.isFile() && !e.name.startsWith(".")) {
           let st;
@@ -101,7 +141,7 @@ async function collect(roots, onProgress, signal, found = { innerCaches: [] }) {
           const key = `${st.dev}:${st.ino}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          files.push({ path: full, size: st.size, mtime: st.mtimeMs, base });
+          files.push({ path: full, size: st.size, mtime: st.mtimeMs, base, vol });
         }
       }
     }
@@ -205,8 +245,9 @@ const PACKAGE_APP = { ".logicx": "Logic", ".band": "GarageBand", ".cocatalog": "
 
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // абсолютные пути к файлам: /Users/…, /Volumes/…, C:\…, плюс домашняя папка, где бы она ни была
-function pathRe() {
-  return new RegExp(`((?:\\/(?:Users|Volumes)\\/|[A-Za-z]:\\\\|${escRe(home() + path.sep)})[^<>"\\x00\\r\\n]+?\\.[A-Za-z0-9]{2,5})(?=[<"\\x00\\r\\n]|$)`, "g");
+function pathRe(extra = []) {
+  const more = extra.map((d) => "|" + escRe(d.replace(/[\\/]+$/, "") + path.sep)).join("");
+  return new RegExp(`((?:\\/(?:Users|Volumes)\\/|[A-Za-z]:\\\\|${escRe(home() + path.sep)}${more})[^<>"\\x00\\r\\n]+?\\.[A-Za-z0-9]{2,5})(?=[<"\\x00\\r\\n]|$)`, "g");
 }
 const unescapeXml = (s) => s.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'" }[e]));
 
@@ -259,10 +300,10 @@ async function readProjectText(pf) {
   return parts.join("\n");
 }
 
-async function projectRefs(projectFiles, onProgress) {
+async function projectRefs(projectFiles, onProgress, disks = []) {
   const paths = new Map();
   const names = new Map();
-  const re = pathRe();
+  const re = pathRe(disks);
   let i = 0;
   for (const pf of projectFiles) {
     if (onProgress && ++i % 5 === 0) onProgress(`Читаю проекты ${i}/${projectFiles.length}`);
@@ -379,11 +420,17 @@ async function sameContent(a, b) {
 
 async function findDuplicates(files, minSize, onProgress) {
   const bySize = new Map();
-  for (const f of files) if (f.size >= minSize) (bySize.get(f.size) || bySize.set(f.size, []).get(f.size)).push(f.path);
+  // ключ — размер и диск: копия на другом диске может быть бэкапом, её не трогаем
+  for (const f of files) {
+    if (f.size < minSize) continue;
+    const k = `${f.size}:${f.vol || ""}`;
+    (bySize.get(k) || bySize.set(k, []).get(k)).push(f.path);
+  }
   const groups = [];
   const cand = [...bySize].filter(([, ps]) => ps.length > 1);
   let i = 0;
-  for (const [size, ps] of cand) {
+  for (const [key, ps] of cand) {
+    const size = +key.split(":")[0];
     if (onProgress && ++i % 20 === 0) onProgress(`Сравниваю похожие файлы ${i}/${cand.length}`);
     const byHash = new Map();
     for (const p of ps) {
@@ -399,12 +446,14 @@ async function findDuplicates(files, minSize, onProgress) {
 
 const DEFAULTS = { activeDays: 30, archiveDays: 90, keepAutosaves: 5, autosaveDays: 14, minDupMB: 5 };
 
-async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, mediaRoot, tempDays } = {}, o = {}) {
+async function scan({ roots = defaultRoots(), disks = [], onProgress = () => {}, signal, mediaRoot, tempDays } = {}, o = {}) {
   const opts = { ...DEFAULTS, ...o };
   const now = Date.now();
+  disks = disks.filter((d) => fs.existsSync(d));                          // отключённые пропускаем
+  roots = roots.concat(disks.filter((d) => !roots.includes(d)));
   onProgress("Собираю список файлов…");
   const found0 = { innerCaches: [] };
-  const files = await collect(roots, onProgress, signal, found0);
+  const files = await collect(roots, onProgress, signal, found0, disks);
 
   onProgress("Ищу проекты…");
   const found = findProjects(files, roots);
@@ -419,7 +468,7 @@ async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, med
   }
 
   onProgress("Читаю, какие файлы используются в проектах…");
-  const refs = await projectRefs(projects.flatMap((p) => p.projectFiles), onProgress);
+  const refs = await projectRefs(projects.flatMap((p) => p.projectFiles), onProgress, disks);
   const catalogs = await findCatalogFiles(files);
   if (catalogs.length) onProgress("Читаю каталоги Lightroom / Capture One…");
   refs.catalogRoots = await catalogRoots(catalogs);
@@ -513,6 +562,10 @@ async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, med
   const toss = new Map(stale);
   for (const f of tempList) toss.set(f.path, { why: `временное — ${tempWhy[f.path]}`, size: f.size });
   const tidy = await planTidy(refs, mediaRoot, toss);
+  if (disks.length) {
+    onProgress("Составляю план разбора для дисков…");
+    tidy.push(...await planDiskTidy(disks, refs, projects.filter((p) => !p.loose).map((p) => p.path)));
+  }
 
   // чьи файлы лежат в папке проекта: если другой проект на них ссылается, удалять папку опасно
   const real = projects.filter((p) => !p.loose);
@@ -534,10 +587,11 @@ async function scan({ roots = defaultRoots(), onProgress = () => {}, signal, med
     path: p.path, name: p.name, apps: p.apps, status: p.status, age: p.age, latest: p.latest, latestFile: p.latestFile,
     total: p.total, cache: p.cache, proxies: p.proxies, projectFiles: p.projectFiles,
     usesAE: p.apps.includes("After Effects"),
+    disk: (() => { const d = diskOf(p.path, disks); return d ? diskName(d) : null; })(),
   }));
 
   return { at: now, clean: [...caches, autosaves, temps, archives, installers, dups].filter((c) => c.size > 0), tidy, projects: list,
-    refs: { paths: [...refs.paths.keys()] } };
+    refs: { paths: [...refs.paths.keys()] }, disks: disks.map((d) => ({ path: d, name: diskName(d) })) };
 }
 
 async function sumSizes(paths) {
@@ -587,6 +641,67 @@ async function planTidy(refs, mediaRoot, stale = new Map()) {
   }
   return items;
 }
+
+/* ---------- разбор на внешних дисках ---------- */
+
+function diskName(d) {
+  const b = path.basename(d.replace(/[\\/]+$/, ""));
+  return b || d.replace(/[\\/]+$/, "");
+}
+
+// Бесхозное на диске: всё, что не проект, не в проекте и не используется проектами,
+// раскладывается в MEDIA на том же диске (перенос мгновенный, место на Маке не тратится).
+// Папка-контейнер с проектами внутри — заходим в неё; папка без проектов — едет целиком, как пак.
+// Папки, которые уже похожи на разложенные (FOOTAGE, MUSIC, PROJECTS…), не трогаем.
+async function planDiskTidy(disks, refs, projectRoots) {
+  const items = [];
+  const now = Date.now();
+  const refList = [...refs.paths.keys()];
+  const sorted = new Set(["MEDIA", "PROJECTS", "DOCUMENTS", "DOCS", "ДОКУМЕНТЫ", "ПРОЕКТЫ",
+    ...TIDY_KINDS, ...S.categories().map((c) => String(c).toUpperCase())]);
+  for (const disk of disks) {
+    const roots = diskRoots(disk);
+    const name = diskName(disk);
+    const visit = async (dir, depth) => {
+      let entries;
+      try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        const n = e.name;
+        if (S.isHidden(n) || S.isPartial(n) || DISK_SKIP.has(n) || e.isSymbolicLink()) continue;
+        const src = path.join(dir, n);
+        if (S.isSidecar(src)) continue;
+        if (projectRoots.some((r) => under(src, r))) continue;                           // сам проект — в «Проектах»
+        if (e.isDirectory() && projectRoots.some((r) => under(r, src))) {                 // внутри есть проекты
+          if (depth < 6) await visit(src, depth + 1);
+          continue;
+        }
+        if (e.isDirectory() && dir === disk && sorted.has(n.toUpperCase())) continue;     // уже разложено
+        if (e.isDirectory() && skipDirName(n)) continue;
+        let st;
+        try { st = await fsp.lstat(src); } catch { continue; }
+        if (st.isFile() && now - st.mtimeMs < 10 * 60000) continue;                     // мог ещё копироваться
+        let plan;
+        try { plan = await S.plan(src, roots); } catch { continue; }
+        const size = await S.sizeOf(src).catch(() => 0);
+        const usedInside = refs.paths.has(src) || (st.isDirectory() && refList.some((r) => under(r, src)));
+        if (plan.kind === "PROJECT") {
+          items.push({ src, name: n, kind: "PROJECT", size, disk: name, skip: "проект — его место в разделе «Проекты»" });
+          continue;
+        }
+        items.push({
+          src, name: n, kind: plan.kind, sortKind: plan.kind, dest: plan.dest, isDir: plan.isDir, choices: plan.ask, size,
+          disk: name, roots,
+          skip: usedInside ? "используется в проекте — перенос сломает ссылки" : null,
+          empty: plan.kind === "EMPTY",
+        });
+      }
+    };
+    await visit(disk, 0);
+  }
+  return items;
+}
+const TIDY_KINDS = ["FOOTAGE", "RAW", "MUSIC", "SOUND", "STEMS", "LOOPS", "MIDI", "LUTS", "PRESETS", "IMAGES", "GRAPHICS",
+  "MOCKUPS", "ICONS", "REFS", "MODELS", "TEXTURES", "HDRI", "GCODE", "FONTS", "TEMP", "PLUGINS", "APPS", "OTHER"];
 
 /* ---------- временное ---------- */
 
@@ -753,5 +868,5 @@ function human(n) {
 
 module.exports = {
   scan, collect, findProjects, analyzeProject, projectRefs, findDuplicates, sameContent, planTidy,
-  archiveProject, globalCaches, defaultRoots, human, DEFAULTS, catalogRoots, readProjectText, staleInstallers, tempFiles, expiredTemp,
+  archiveProject, globalCaches, defaultRoots, listDisks, diskRoots, planDiskTidy, human, DEFAULTS, catalogRoots, readProjectText, staleInstallers, tempFiles, expiredTemp,
 };

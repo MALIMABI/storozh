@@ -190,6 +190,60 @@ async function t(name, fn) {
     assert.strictEqual(e.count, 0, "за 10 лет ничего не отлежалось");
   });
 
+  console.log("Внешний диск:");
+  {
+    // «SSD»: проекты, контейнер с проектами, бесхозное, уже разложенное, бэкап-копия файла с Мака
+    const D = path.join(tmp, "Volumes", "SSD");
+    const dk = (rel, bytes, daysAgo, fill) => mk(path.relative(H, path.join(D, rel)), bytes, daysAgo, fill);
+    const dp = (rel, refs, daysAgo) => prproj(path.relative(H, path.join(D, rel)), refs, daysAgo);
+    dk("Clients/Nike/A001.MOV", 5000, 200);
+    const usedLoose = dk("Clients/logo.png", 300, 200);                          // лежит в контейнере, нужен проекту
+    dp("Clients/Nike/nike.prproj", [path.join(D, "Clients/Nike/A001.MOV"), usedLoose], 200);
+    dk("Clients/Nike/Adobe Premiere Pro Video Previews/p.mxf", 4000, 1);
+    dp("Clients/Puma/puma.prproj", [], 5);
+    const stray = dk("Clients/whoosh.wav", 300, 100);                             // бесхозный звук в контейнере
+    dk("random clip.mp4", 2000, 50);
+    for (let i = 0; i < 3; i++) dk(`Old LUTs/l${i}.cube`, 100, 300);
+    dk("FOOTAGE/already.mov", 1000, 30);                                          // уже разложено
+    dk("MEDIA/MUSIC/2026-01/x.mp3", 1000, 30);
+    dk("$RECYCLE.BIN/junk.mov", 1000, 30);
+    const backup = dk("Backup/IMG_5071.MOV", 6 * 1048576, 300, 3);                // копия файла с Мака
+    const dr = await C.scan({ roots: C.defaultRoots(), disks: [D, path.join(tmp, "Volumes", "Нет такого")] });
+    const DP = (n) => dr.projects.find((p) => p.name === n);
+    const DT = (src) => dr.tidy.find((i) => i.src === path.join(D, src));
+
+    await t("проекты на диске найдены и подписаны диском", async () => {
+      assert.ok(DP("Nike") && DP("Puma"), "проекты не найдены");
+      assert.strictEqual(DP("Nike").disk, "SSD");
+      assert.strictEqual(DP("Nike").status, "archive");
+      assert.ok(!DP("Clients"), "контейнер — не проект");
+      assert.ok(!DP("old wedding").disk, "проект с Мака без диска");
+    });
+    await t("кэш превью проекта на диске — в Чистку", async () =>
+      assert.ok(dr.clean.find((c) => c.id === "cache:projects").paths.some((p) => p.startsWith(D))));
+    await t("бесхозное раскладывается в MEDIA того же диска", async () => {
+      assert.strictEqual(DT("random clip.mp4").kind, "FOOTAGE");
+      assert.ok(DT("random clip.mp4").dest.startsWith(path.join(D, "MEDIA", "FOOTAGE")));
+      assert.ok(DT("Clients/whoosh.wav").dest.startsWith(path.join(D, "MEDIA")), "звук из контейнера");
+      assert.strictEqual(DT("Old LUTs").kind, "LUTS");
+      assert.ok(DT("Old LUTs").isDir);
+      assert.strictEqual(DT("random clip.mp4").disk, "SSD");
+    });
+    await t("нужное проекту, сами проекты и разложенное — не трогаем", async () => {
+      assert.ok(DT("Clients/logo.png").skip, "логотип нужен проекту");
+      assert.ok(!DT("Clients/Nike") && !DT("Clients/Puma") && !DT("Clients"));
+      assert.ok(!DT("FOOTAGE") && !DT("MEDIA") && !DT("$RECYCLE.BIN"));
+      assert.ok(!dr.tidy.some((i) => i.src.startsWith(path.join(D, "MEDIA"))));
+    });
+    await t("копия на другом диске — не дубликат (может быть бэкапом)", async () => {
+      const dups = dr.clean.find((c) => c.id === "dups");
+      assert.ok(!dups.paths.includes(backup) && !dups.groups.some((g) => g.keep === backup));
+    });
+    await t("отключённый диск пропущен, в итоге один диск", async () =>
+      assert.deepStrictEqual(dr.disks.map((d) => d.name), ["SSD"]));
+    void stray;
+  }
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\n${passed} проверок прошло${process.exitCode ? ", есть ошибки" : ""}`);
 })();

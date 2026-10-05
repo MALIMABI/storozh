@@ -381,9 +381,43 @@ function scanProgress(text) {
   const phase = text.replace(/[\d/%]+.*$/, "").trim();
   if (phase && phase !== lastPhase) { lastPhase = phase; log("осмотр:", text); }
 }
+// Какие внешние диски и папки смотреть в Уборке (выбор сохраняется)
+const scanDisks = () => (store.state.settings.scanDisks || []).filter((d) => typeof d === "string");
+function disksInfo() {
+  const sel = new Set(scanDisks());
+  const list = C.listDisks().map((d) => ({ ...d, on: sel.has(d.path), mounted: true }));
+  for (const p of sel) {
+    if (list.some((d) => d.path === p)) continue;
+    const mounted = fs.existsSync(p);
+    list.push({ path: p, name: path.basename(p.replace(/[\\/]+$/, "")) || p, on: true, mounted, folder: true });
+  }
+  return list;
+}
+ipcMain.handle("clean:disks", () => disksInfo());
+ipcMain.handle("clean:setDisk", (_e, p, on) => {
+  const cur = new Set(scanDisks());
+  on ? cur.add(p) : cur.delete(p);
+  store.state.settings.scanDisks = [...cur];
+  store.changed();
+  return disksInfo();
+});
+ipcMain.handle("clean:addFolder", async () => {
+  const pick = await dialog.showOpenDialog(cleanWin, {
+    title: "Какую папку или диск смотреть?", buttonLabel: "Смотреть",
+    properties: ["openDirectory"],
+  });
+  if (pick.canceled || !pick.filePaths[0]) return { cancelled: true, list: disksInfo() };
+  const cur = new Set(scanDisks());
+  cur.add(pick.filePaths[0]);
+  store.state.settings.scanDisks = [...cur];
+  store.changed();
+  return { list: disksInfo() };
+});
+
 function runScan(mediaRoot) {
   const up = electron.utilityProcess;
-  if (!up) return C.scan({ onProgress: scanProgress, mediaRoot, tempDays: tempDays() });
+  const disks = scanDisks().filter((d) => fs.existsSync(d));
+  if (!up) return C.scan({ onProgress: scanProgress, mediaRoot, disks, tempDays: tempDays() });
   return new Promise((resolve, reject) => {
     let finished = false;
     const child = up.fork(path.join(__dirname, "scan-worker.js"), [], { serviceName: "Bin — осмотр", stdio: "ignore" });
@@ -397,7 +431,7 @@ function runScan(mediaRoot) {
       log("ОШИБКА осмотр упал", { code, phase: lastPhase });
       reject(new Error(`осмотр прервался на шаге «${lastPhase || "старт"}» — подробности в журнале`));
     });
-    child.postMessage({ professions: S.profile().ids, mediaRoot, tempDays: tempDays() });
+    child.postMessage({ professions: S.profile().ids, mediaRoot, disks, tempDays: tempDays() });
   });
 }
 
@@ -407,7 +441,7 @@ ipcMain.handle("clean:scan", async () => {
       const r = roots();
       const t0 = Date.now();
       const data = await runScan(r.media);
-      log("осмотр", { ms: Date.now() - t0, clean: data.clean.map((c) => [c.id, c.size]), tidy: data.tidy.length, projects: data.projects.length });
+      log("осмотр", { ms: Date.now() - t0, disks: (data.disks || []).length, clean: data.clean.map((c) => [c.id, c.size]), tidy: data.tidy.length, projects: data.projects.length });
       lastScan = data;
       store.state.settings.lastScan = { at: data.at, size: data.clean.reduce((s, c) => s + c.size, 0) };
       store.changed();
@@ -465,7 +499,8 @@ ipcMain.handle("clean:tidy", async (_e, list) => {
       progress(`Раскладываю ${item.name}…`);
       if (item.empty || kind === "TRASH") { await shell.trashItem(src); trashed++; continue; }
       const base = item.sortKind || item.kind;
-      const plan = await S.plan(src, roots(), kind !== base ? kind : null);
+      // на внешнем диске раскладываем в MEDIA того же диска
+      const plan = await S.plan(src, item.roots || roots(), kind !== base ? kind : null);
       const { dest, companions } = await S.moveWithCompanions(src, plan.dest);
       store.addHistory({ id: newId(), batch, from: src, dest, kind: plan.kind, at: Date.now(), companions });
       moved++;

@@ -118,6 +118,17 @@ body.vib .bar{background:transparent;backdrop-filter:blur(20px) saturate(160%);b
 .big{font:700 34px/1.1 var(--display);letter-spacing:-.02em}
 .summary{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .toast{position:fixed;right:24px;bottom:84px;z-index:9;background:var(--group);box-shadow:var(--shadow),0 0 0 1px var(--separator);border-radius:12px;padding:10px 14px;max-width:420px;font-size:12.5px}
+.disks{margin-top:18px;display:flex;flex-direction:column;gap:1px;-webkit-app-region:no-drag}
+.disks h4{margin:0 0 4px;padding:0 10px;font:600 11px var(--font);color:var(--secondary);text-transform:uppercase;letter-spacing:.04em}
+.disks label{display:flex;align-items:center;gap:8px;padding:4px 10px;border-radius:7px;font-size:12.5px;min-width:0}
+.disks label:hover{background:var(--fill)}
+.disks label span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.disks label small{color:var(--tertiary);font-size:11px;white-space:nowrap}
+.disks label.off{color:var(--tertiary)}
+.disks .add{border:0;background:none;color:var(--accent);font-size:12px;text-align:left;padding:4px 10px}
+.places{display:flex;gap:6px;flex-wrap:wrap}
+.places button{border:0;border-radius:999px;padding:4px 12px;background:var(--fill);font-size:12px;font-weight:500}
+.places button[aria-pressed="true"]{background:var(--accent);color:#fff}
 .status-active{--c:var(--ok)} .status-cooling{--c:var(--warn)} .status-archive{--c:var(--rec)}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}}
 </style>
@@ -133,6 +144,7 @@ body.vib .bar{background:transparent;backdrop-filter:blur(20px) saturate(160%);b
       <button data-view="projects">
         <svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6h12M5 3v3M11 3v3"/></svg>Проекты<span class="badge num" id="b-proj"></span></button>
     </nav>
+    <div class="disks" id="disks" aria-label="Где смотреть"></div>
     <div class="side-foot">
       <div class="brand"><img src="icon.png" alt=""><div><b>Bin</b> <span>бета</span></div></div>
       <div id="when">Ещё не смотрел</div>
