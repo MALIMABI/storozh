@@ -127,11 +127,11 @@ body{background:var(--window);color:var(--fg);font:13px/1.45 var(--font);-webkit
 .card[aria-pressed="true"] .tick svg{opacity:1}
 
 /* текст и навигация */
-.text{padding:20px 4px 0;flex:1}
+.text{padding:20px 4px 0;flex:1;min-height:0;overflow:auto}
 h1{margin:0;font:700 24px/1.2 var(--display);letter-spacing:-.015em}
 .lead{margin:8px 0 0;color:var(--secondary);font-size:13.5px;line-height:1.5;max-width:640px}
 .lead b{color:var(--fg);font-weight:600}
-.foot{display:flex;align-items:center;gap:12px}
+.foot{display:flex;align-items:center;gap:12px;flex:none;padding-top:10px}
 .dots{display:flex;gap:6px;flex:1}
 .dots i{width:7px;height:7px;border-radius:50%;background:var(--fill);transition:background .2s,width .2s}
 .dots i.on{background:var(--accent);width:20px;border-radius:999px}

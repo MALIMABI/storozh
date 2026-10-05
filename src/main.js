@@ -341,12 +341,13 @@ function openCleanup(view) {
   }
   const vib = isMac;
   cleanWin = new BrowserWindow({
-    width: 960, height: 700, minWidth: 720, minHeight: 520, show: false, title: "Bin — Уборка",
+    width: 960, height: 700, useContentSize: true, minWidth: 720, minHeight: 520, show: false, title: "Bin — Уборка",
     ...(isMac
       ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 }, backgroundColor: "#1e1e20" }
       : { backgroundColor: "#1c1c1e" }),
     webPreferences: { preload: path.join(__dirname, "cleanup-preload.js"), contextIsolation: true, sandbox: false, nodeIntegration: false },
   });
+  fitWindow(cleanWin);
   cleanWin.pendingView = view || null;
   const wc = cleanWin.webContents;
   wc.on("console-message", (_e, level, message, line, source) => { if (level >= 2) log("уборка:", { level, message, line, source: path.basename(source || "") }); });
@@ -663,17 +664,27 @@ function bringToFront(win) {
   try { if (isMac) app.focus({ steal: true }); win.focus(); } catch (e) { log("focus", e.message); }
 }
 
+// Окна на Windows: без строки меню (File, Edit…) и без отступа под «светофор» Мака —
+// иначе содержимое не влезает и нижние кнопки уезжают за край.
+const WIN_CSS = ".wrap{padding-top:24px!important}.drag{display:none!important}";
+function fitWindow(win) {
+  if (isMac) return;
+  win.removeMenu();
+  win.webContents.on("did-finish-load", () => win.webContents.insertCSS(WIN_CSS).catch(() => {}));
+}
+
 let setupWin = null;
 function openSetup() {
   if (setupWin && !setupWin.isDestroyed()) { setupWin.show(); setupWin.focus(); return; }
   setupWin = new BrowserWindow({
-    width: 760, height: 540, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    width: 760, height: 540, useContentSize: true, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
     show: false, title: "Bin — Чем занимаешься?",
     ...(isMac
       ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 }, backgroundColor: "#1e1e20" }
       : { backgroundColor: "#1c1c1e" }),
     webPreferences: { preload: path.join(__dirname, "cleanup-preload.js"), contextIsolation: true, sandbox: false, nodeIntegration: false },
   });
+  fitWindow(setupWin);
   setupWin.webContents.on("console-message", (_e, level, message, line, source) => { if (level >= 2) log("настройка:", { message, line, source: path.basename(source || "") }); });
   setupWin.loadFile(path.join(__dirname, "..", "renderer", "setup.html"));
   setupWin.once("ready-to-show", () => { setupWin.show(); bringToFront(setupWin); });
@@ -688,11 +699,12 @@ function openTour({ withProfessions = false } = {}) {
   if (tourWin && !tourWin.isDestroyed()) { tourWin.show(); tourWin.focus(); return; }
   tourWithProf = withProfessions;
   tourWin = new BrowserWindow({
-    width: 780, height: 560, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    width: 780, height: 560, useContentSize: true, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
     show: false, title: "Знакомство с Bin",
     ...(isMac ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 }, backgroundColor: "#1e1e20" } : { backgroundColor: "#1c1c1e" }),
     webPreferences: { preload: path.join(__dirname, "tour-preload.js"), contextIsolation: true, sandbox: false, nodeIntegration: false },
   });
+  fitWindow(tourWin);
   tourWin.webContents.on("console-message", (_e, level, message, line, source) => { if (level >= 2) log("знакомство:", { message, line, source: path.basename(source || "") }); });
   tourWin.loadFile(path.join(__dirname, "..", "renderer", "tour.html"));
   tourWin.once("ready-to-show", () => { tourWin.show(); bringToFront(tourWin); });
@@ -861,11 +873,12 @@ let aboutWin = null;
 function openAbout() {
   if (aboutWin && !aboutWin.isDestroyed()) { aboutWin.show(); aboutWin.focus(); return; }
   aboutWin = new BrowserWindow({
-    width: 560, height: 520, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    width: 560, height: 520, useContentSize: true, resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
     show: false, title: "О Bin",
     ...(isMac ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 16 }, backgroundColor: "#1e1e20" } : { backgroundColor: "#1c1c1e" }),
     webPreferences: { preload: path.join(__dirname, "about-preload.js"), contextIsolation: true, sandbox: false, nodeIntegration: false },
   });
+  fitWindow(aboutWin);
   aboutWin.webContents.on("console-message", (_e, level, message) => { if (level >= 2) log("о программе:", message); });
   aboutWin.loadFile(path.join(__dirname, "..", "renderer", "about.html"));
   aboutWin.once("ready-to-show", () => { aboutWin.show(); bringToFront(aboutWin); });

@@ -32,15 +32,20 @@ const fakeElectron = {
     on() {}, quit() {}, setLoginItemSettings() {},
   },
   BrowserWindow: class {
-    constructor() {
+    constructor(opts) {
+      this.opts = opts || {};
+      wins.push(this);
       this.handlers = {};
+      this.css = [];
       this.webContents = {
         send: (_ch, msg) => events.push(msg),
-        on() {},
+        on: (ev, cb) => { if (ev === "did-finish-load") setTimeout(cb, 10); },
+        insertCSS: async (c) => { this.css.push(c); },
         once: (ev, cb) => { if (ev === "did-finish-load") setTimeout(cb, 10); },
       };
     }
     getBounds() { return bounds.at(-1); }
+    removeMenu() { this.menuRemoved = true; }
     close() {} show() {} focus() {} executeJavaScript() { return Promise.resolve(); }
     setAlwaysOnTop() {} setVisibleOnAllWorkspaces() {} loadFile() {}
     once(_e, cb) { setTimeout(cb, 5); } on() {} showInactive() {}
@@ -79,6 +84,7 @@ Module._load = function (req, ...rest) { return req === "electron" ? fakeElectro
 const S = require("../src/sorter");
 const month = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; })();
 const MEDIA = path.join(HOME, "MEDIA");
+const wins = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const lastOf = (type) => [...events].reverse().find((e) => e.type === type);
 async function waitFor(type, ms = 20000) {
@@ -326,6 +332,19 @@ async function t(name, fn) {
     assert.ok(fs.existsSync(outside) && fs.existsSync(a));
     const info = await handlers["clean:inspectInfo"]();
     assert.strictEqual(info.recent[0].path, X);
+  });
+
+  await t("окна: размер по содержимому; на Windows без строки меню и отступа под «светофор»", async () => {
+    await handlers["tour:cleanup"]();
+    await sleep(30);
+    const w = wins.find((x) => x.opts.title === "Bin — Уборка");
+    assert.ok(w, "окно Уборки не открылось");
+    assert.strictEqual(w.opts.useContentSize, true);
+    if (process.env.FAKE_MAC) assert.ok(!w.menuRemoved);
+    else {
+      assert.ok(w.menuRemoved, "строка меню осталась");
+      assert.ok(w.css.some((c) => c.includes("padding-top")), "отступ сверху не убран");
+    }
   });
 
   await t("первый запуск: спрашиваем направления; выбор меняет пилюли", async () => {
