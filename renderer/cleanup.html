@@ -129,6 +129,18 @@ body.vib .bar{background:transparent;backdrop-filter:blur(20px) saturate(160%);b
 .places{display:flex;gap:6px;flex-wrap:wrap}
 .places button{border:0;border-radius:999px;padding:4px 12px;background:var(--fill);font-size:12px;font-weight:500}
 .places button[aria-pressed="true"]{background:var(--accent);color:#fff}
+.recent{display:flex;flex-direction:column;gap:6px}
+.recent button{display:flex;gap:10px;align-items:center;border:0;background:var(--group);box-shadow:var(--shadow);border-radius:10px;padding:10px 14px;text-align:left}
+.recent button:hover{background:var(--fill)}
+.recent button:disabled{opacity:.5}
+.recent small{margin-left:auto;color:var(--tertiary)}
+.items{padding:0 16px 10px 44px;display:grid;gap:1px}
+.items label{display:flex;gap:10px;align-items:center;font-size:12px;min-width:0;padding:2px 0}
+.items label .p{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.items label .w{color:var(--secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40%}
+.items label .s{color:var(--secondary);font-variant-numeric:tabular-nums;min-width:64px;text-align:right}
+.folderhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.folderhead .path{font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .status-active{--c:var(--ok)} .status-cooling{--c:var(--warn)} .status-archive{--c:var(--rec)}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}}
 </style>
@@ -143,6 +155,8 @@ body.vib .bar{background:transparent;backdrop-filter:blur(20px) saturate(160%);b
         <svg viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v7H2z"/><path d="M5 9.5h6"/></svg>Разбор<span class="badge num" id="b-tidy"></span></button>
       <button data-view="projects">
         <svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6h12M5 3v3M11 3v3"/></svg>Проекты<span class="badge num" id="b-proj"></span></button>
+      <button data-view="folder">
+        <svg viewBox="0 0 16 16"><path d="M2 4.5h4l1.5 1.5H14v7H2z"/><circle cx="9" cy="9.5" r="2"/><path d="M10.5 11l1.5 1.5"/></svg>Папка<span class="badge num" id="b-folder"></span></button>
     </nav>
     <div class="disks" id="disks" aria-label="Где смотреть"></div>
     <div class="side-foot">

@@ -24,7 +24,7 @@ const days = (n) => {
   return `${n} ${w}`;
 };
 
-const state = { place: "mac", disks: [], view: "clean", data: null, scanning: false, progress: "", running: {}, sel: { clean: new Set(), tidy: new Map(), proj: new Set() }, open: new Set(), home: "", busy: false };
+const state = { folder: { data: null, busy: false, sel: new Set(), shown: {}, recent: [], days: 180 }, place: "mac", disks: [], view: "clean", data: null, scanning: false, progress: "", running: {}, sel: { clean: new Set(), tidy: new Map(), proj: new Set() }, open: new Set(), home: "", busy: false };
 
 /* ---------- навигация ---------- */
 
@@ -80,7 +80,7 @@ const blocked = (c) => c.app && state.running[c.app];
 /* ---------- отрисовка ---------- */
 
 function render() {
-  const titles = { clean: "Чистка", tidy: "Разбор", projects: "Проекты" };
+  const titles = { clean: "Чистка", tidy: "Разбор", projects: "Проекты", folder: "Проверка папки" };
   $("title").textContent = titles[state.view];
   const d = state.data;
   $("when").innerHTML = d ? `Проверено <b>${new Date(d.at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}</b>` : "Ещё не смотрел";
@@ -92,6 +92,9 @@ function render() {
   const v = $("view");
   const bar = $("bar");
   bar.hidden = true;
+  const fd = state.folder.data;
+  $("b-folder").textContent = fd && fd.total ? human(fd.total) : "";
+  if (state.view === "folder") return renderFolder(v, bar);       // не ждёт общего осмотра
   if (state.scanning || !d) {
     $("subtitle").textContent = "";
     v.innerHTML = `<div class="loading"><span class="spin"></span><div id="progress">${esc(state.progress || "Смотрю диск…")}</div>
@@ -301,6 +304,85 @@ async function trashProjects(roots) {
   await scan();
 }
 
+/* ---------- Проверка папки ---------- */
+
+const F = state.folder;
+async function inspect(dir) {
+  if (F.busy) return;
+  F.busy = true; F.dir = dir; F.data = null; state.progress = "Начинаю…";
+  render();
+  const r = await bin.inspect(dir, F.days);
+  F.busy = false;
+  if (r.error) { toast("Не получилось проверить: " + r.error, 8000); }
+  else {
+    F.data = r.data;
+    F.sel = new Set(r.data.groups.filter((g) => g.on).flatMap((g) => g.items.filter((i) => !i.active).map((i) => i.path)));
+    F.shown = {};
+  }
+  const info = await bin.inspectInfo();
+  F.recent = info.recent;
+  render();
+}
+
+function renderFolder(v, bar) {
+  $("subtitle").textContent = "Старое и ненужное внутри одной папки или диска";
+  const daysSel = `<select class="inline-select" data-folder-days>${[[90, "3 мес."], [180, "полгода"], [365, "год"], [730, "2 года"]]
+    .map(([d, t]) => `<option value="${d}" ${d === F.days ? "selected" : ""}>${t}</option>`).join("")}</select>`;
+  if (F.busy) {
+    v.innerHTML = `<div class="loading"><span class="spin"></span><div id="progress">${esc(state.progress || "Смотрю папку…")}</div>
+      <div class="note">${esc(short(F.dir || ""))}</div></div>`;
+    return;
+  }
+  const d = F.data;
+  if (!d) {
+    const quick = [...(state.disks || []).filter((x) => x.mounted).map((x) => ({ path: x.path, mounted: true })),
+      ...F.recent.filter((r) => !(state.disks || []).some((x) => x.path === r.path))];
+    v.innerHTML = `<div class="empty" style="padding-bottom:24px"><b>Что проверить?</b>Bin посмотрит внутри и предложит, что убрать:<br>
+        кэш, старые автосейвы, дубли, мусор, пустые папки и файлы, которые давно не менялись и не нужны проектам.</div>
+      <div><button class="btn primary" id="pickFolder">Выбрать папку…</button></div>
+      ${quick.length ? `<div class="recent">${quick.map((r) => `<button data-inspect="${esc(r.path)}" ${r.mounted ? "" : "disabled"}>${esc(short(r.path))}<small>${r.mounted ? "" : "не подключена"}</small></button>`).join("")}</div>` : ""}
+      <div class="note">Старыми считаю файлы, которые не менялись дольше, чем ${daysSel}</div>`;
+    return;
+  }
+  const head = `<div class="folderhead"><span class="path" title="${esc(d.dir)}">${esc(short(d.dir))}</span>
+      <button class="btn sm" data-inspect="${esc(d.dir)}">Проверить заново</button><button class="btn sm" id="pickFolder">Другая папка…</button></div>`;
+  if (!d.groups.length) {
+    v.innerHTML = head + `<div class="empty"><b>Чисто ✨</b>Тут нечего убирать.</div><div class="note">Старыми считаю файлы старше: ${daysSel}</div>`;
+    return;
+  }
+  const selSize = d.groups.flatMap((g) => g.items).filter((i) => F.sel.has(i.path)).reduce((s, i) => s + (i.size || 0), 0);
+  v.innerHTML = head + `
+    <div class="summary"><span class="big num">${human(d.total)}</span><span class="note">можно освободить${d.projects.length ? ` · проектов внутри: ${d.projects.length}, нужные им файлы не предлагаю` : ""}</span></div>
+    <div class="group">${d.groups.map((g) => {
+      const n = g.items.filter((i) => F.sel.has(i.path)).length;
+      const all = n === g.items.length;
+      const open = state.open.has("f:" + g.id);
+      const lim = F.shown[g.id] || 100;
+      return `<div class="row">
+          <input type="checkbox" data-fgroup="${esc(g.id)}" ${all ? "checked" : ""}>
+          <div class="grow"><div class="title">${esc(g.label)}</div><div class="meta wrap">${plural(g.items.length, "шт.", "шт.", "шт.")}${n && !all ? ` · отмечено ${n}` : ""} · ${esc(g.hint)}</div></div>
+          <button class="more" data-open="f:${esc(g.id)}">${open ? "Скрыть" : "Что внутри"}</button>
+          <div class="size">${human(g.size)}</div></div>
+        ${open ? `<div class="items">${g.items.slice(0, lim).map((i) => `<label title="${esc(i.path)}">
+            <input type="checkbox" data-fitem="${esc(i.path)}" ${F.sel.has(i.path) ? "checked" : ""}>
+            <span class="p">${esc(rel(d.dir, i.path))}</span><span class="w">${esc(i.why || "")}</span><span class="s">${i.size ? human(i.size) : ""}</span></label>`).join("")}
+          ${g.items.length > lim ? `<button class="more" data-fmore="${esc(g.id)}">Показать ещё ${Math.min(200, g.items.length - lim)} из ${g.items.length - lim}</button>` : ""}</div>` : ""}`;
+    }).join("")}</div>
+    <div class="note">Всё уходит в Корзину — пока она не очищена, любой файл можно вернуть. Дубли перед удалением сверяю побайтово.
+      Старыми считаю файлы старше: ${daysSel}</div>`;
+  bar.hidden = false;
+  bar.innerHTML = `<div class="grow">Выбрано: ${F.sel.size} · ${human(selSize)}</div>
+    <button class="btn primary" id="folderTrash" ${!F.sel.size || state.busy ? "disabled" : ""}>Убрать в Корзину</button>`;
+  $("folderTrash").onclick = async () => {
+    state.busy = true; render();
+    const r = await bin.inspectTrash([...F.sel]);
+    state.busy = false;
+    toast(r.error ? "Ошибка: " + r.error : `Готово: в Корзине ${r.trashed}, освобождено ${human(r.freed)}${r.skipped ? ` · пропустил ${r.skipped}` : ""}`, 7000);
+    await inspect(d.dir);
+  };
+}
+const rel = (base, p) => { const b = base.replace(/[\\/]+$/, ""); return p.startsWith(b) ? p.slice(b.length + 1) || p : short(p); };
+
 /* ---------- диски ---------- */
 
 function renderDisks() {
@@ -332,6 +414,13 @@ document.addEventListener("change", (e) => {
   }
   if (t.dataset.kind) { state.sel.tidy.set(t.dataset.kind, t.value); render(); }
   if ("tempDays" in t.dataset) { state.tempDays = +t.value; bin.setTempDays(+t.value).then(() => scan()); return; }
+  if (t.dataset.fgroup) {
+    const g = F.data.groups.find((x) => x.id === t.dataset.fgroup);
+    for (const i of g.items) t.checked ? F.sel.add(i.path) : F.sel.delete(i.path);
+    render(); return;
+  }
+  if (t.dataset.fitem) { t.checked ? F.sel.add(t.dataset.fitem) : F.sel.delete(t.dataset.fitem); render(); return; }
+  if ("folderDays" in t.dataset) { F.days = +t.value; if (F.data) inspect(F.data.dir); return; }
   if (t.dataset.disk) {
     bin.setDisk(t.dataset.disk, t.checked).then((list) => { state.disks = list; renderDisks(); scan(); });
     return;
@@ -348,6 +437,9 @@ document.addEventListener("click", async (e) => {
     if (!r.cancelled) scan();
     return;
   }
+  if (t.id === "pickFolder") { const dir = await bin.pickFolder(); if (dir) inspect(dir); return; }
+  if (t.dataset.inspect) { inspect(t.dataset.inspect); return; }
+  if (t.dataset.fmore) { F.shown[t.dataset.fmore] = (F.shown[t.dataset.fmore] || 100) + 200; render(); return; }
   if (t.dataset.place) { state.place = t.dataset.place; render(); return; }
   if (t.dataset.open) { state.open.has(t.dataset.open) ? state.open.delete(t.dataset.open) : state.open.add(t.dataset.open); render(); }
   if (t.dataset.reveal) bin.reveal(t.dataset.reveal);
@@ -376,5 +468,6 @@ document.addEventListener("click", async (e) => {
     document.querySelectorAll(".nav button[aria-current]").forEach((x) => x.setAttribute("aria-current", "page"));
   }
   await loadDisks();
+  try { const fi = await bin.inspectInfo(); F.recent = fi.recent; F.days = fi.days; } catch { /* ок */ }
   scan();
 })();

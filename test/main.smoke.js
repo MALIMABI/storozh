@@ -308,6 +308,26 @@ async function t(name, fn) {
     assert.ok(!list.some((d) => d.path === D), "диск не снят");
   });
 
+  await t("Проверка папки: находит старое и дубли, в Корзину — только из проверки", async () => {
+    const X = path.join(HOME, "..", "CheckMe");
+    fs.mkdirSync(X, { recursive: true });
+    const old = path.join(X, "old.mov"); fs.writeFileSync(old, Buffer.alloc(2 * 1048576, 1));
+    const t0 = new Date(Date.now() - 400 * 86400000); fs.utimesSync(old, t0, t0);
+    const a = path.join(X, "a.mov"); fs.writeFileSync(a, Buffer.alloc(6 * 1048576, 5));
+    const b = path.join(X, "b.mov"); fs.copyFileSync(a, b);
+    const outside = path.join(HOME, "Desktop", "not-checked.mov"); fs.writeFileSync(outside, "x");
+    const r = await handlers["clean:inspect"](null, X, 180);
+    assert.ok(!r.error, r.error);
+    const items = r.data.groups.flatMap((g) => g.items.map((i) => i.path));
+    assert.ok(items.includes(old) && items.includes(b), "нет старого или дубля");
+    const tr = await handlers["clean:inspectTrash"](null, [old, b, outside]);
+    assert.strictEqual(tr.trashed, 2);
+    assert.strictEqual(tr.skipped, 1, "чужой файл не тронут");
+    assert.ok(fs.existsSync(outside) && fs.existsSync(a));
+    const info = await handlers["clean:inspectInfo"]();
+    assert.strictEqual(info.recent[0].path, X);
+  });
+
   await t("первый запуск: спрашиваем направления; выбор меняет пилюли", async () => {
     const info = await handlers["prof:get"]();
     assert.strictEqual(info.all.length, 6);

@@ -435,6 +435,76 @@ function runScan(mediaRoot) {
   });
 }
 
+/* ---------- проверка одной папки ---------- */
+
+let lastInspect = null;
+const under = (p, d) => p === d || p.startsWith(d.replace(/[\\/]+$/, "") + path.sep);
+function runInspect(dir, olderDays) {
+  const extraRefs = lastScan && lastScan.refs ? lastScan.refs.paths : [];
+  const up = electron.utilityProcess;
+  if (!up) return C.inspectFolder(dir, { olderDays, extraRefs, onProgress: scanProgress });
+  return new Promise((resolve, reject) => {
+    let finished = false;
+    const child = up.fork(path.join(__dirname, "scan-worker.js"), [], { serviceName: "Bin — проверка папки", stdio: "ignore" });
+    child.on("message", (m) => {
+      if (m.type === "progress") scanProgress(m.text);
+      else if (m.type === "done") { finished = true; resolve(m.data); child.kill(); }
+      else if (m.type === "error") { finished = true; log("ОШИБКА проверки папки", m.message); reject(new Error(m.message.split("\n")[0])); child.kill(); }
+    });
+    child.on("exit", () => { if (!finished) reject(new Error("проверка прервалась — подробности в журнале")); });
+    child.postMessage({ mode: "inspect", professions: S.profile().ids, dir, olderDays, extraRefs });
+  });
+}
+ipcMain.handle("clean:pickFolder", async () => {
+  const pick = await dialog.showOpenDialog(cleanWin, {
+    title: "Какую папку проверить?", buttonLabel: "Проверить", properties: ["openDirectory"],
+  });
+  return pick.canceled || !pick.filePaths[0] ? null : pick.filePaths[0];
+});
+ipcMain.handle("clean:inspect", async (_e, dir, olderDays) => {
+  if (!dir || !fs.existsSync(dir)) return { error: "папка не найдена — диск отключён?" };
+  const days = [90, 180, 365, 730].includes(olderDays) ? olderDays : 180;
+  store.state.settings.inspectDays = days;
+  const recent = [dir, ...(store.state.settings.inspectRecent || []).filter((d) => d !== dir)].slice(0, 5);
+  store.state.settings.inspectRecent = recent;
+  store.changed();
+  try {
+    // общий осмотр знает, какие файлы нужны проектам на всём Маке — дождёмся его
+    if (scanning) { progress("Жду общий осмотр…"); await scanning.catch(() => {}); }
+    const t0 = Date.now();
+    const data = await runInspect(dir, days);
+    lastInspect = data;
+    log("проверка папки", { ms: Date.now() - t0, groups: data.groups.map((g) => [g.id, g.items.length, g.size]) });
+    return { data, running: await runningApps() };
+  } catch (e) { return { error: e.message }; }
+});
+ipcMain.handle("clean:inspectInfo", () => ({
+  recent: (store.state.settings.inspectRecent || []).map((d) => ({ path: d, mounted: fs.existsSync(d) })),
+  days: store.state.settings.inspectDays || 180,
+}));
+// В Корзину — только то, что было в последней проверке; дубли сверяем побайтово
+ipcMain.handle("clean:inspectTrash", async (_e, paths) => {
+  if (!lastInspect) return { error: "сначала нужна проверка" };
+  const byPath = new Map(lastInspect.groups.flatMap((g) => g.items.map((i) => [i.path, { ...i, group: g.id }])));
+  let freed = 0, trashed = 0, skipped = 0, i = 0;
+  for (const p of paths) {
+    const it = byPath.get(p);
+    if (!it || !fs.existsSync(p) || !under(p, lastInspect.dir)) { skipped++; continue; }
+    if (++i % 25 === 0) progress(`В Корзину: ${i}/${paths.length}`);
+    try {
+      if (it.keep) {
+        progress(`Сверяю ${path.basename(p)}…`);
+        if (!fs.existsSync(it.keep) || !(await C.sameContent(it.keep, p))) { skipped++; continue; }
+      }
+      const size = await S.sizeOf(p).catch(() => it.size || 0);
+      await shell.trashItem(p);
+      freed += size; trashed++;
+    } catch (e) { log("ОШИБКА проверки папки: удаление", p, e.message); skipped++; }
+  }
+  log("проверка папки: в Корзину", { trashed, freed, skipped });
+  return { trashed, freed, skipped };
+});
+
 ipcMain.handle("clean:scan", async () => {
   if (!scanning) {
     scanning = (async () => {

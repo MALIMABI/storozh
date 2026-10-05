@@ -244,6 +244,63 @@ async function t(name, fn) {
     void stray;
   }
 
+  console.log("Проверка папки:");
+  {
+    const X = path.join(tmp, "Volumes", "Work");
+    const xk = (rel, bytes, daysAgo, fill) => mk(path.relative(H, path.join(X, rel)), bytes, daysAgo, fill);
+    const xp = (rel, refs, daysAgo) => prproj(path.relative(H, path.join(X, rel)), refs, daysAgo);
+    const oldBig = xk("misc/old render.mov", 2 * 1048576, 400);
+    const oldSmall = xk("misc/tiny.txt", 100, 400);                               // меньше 1 МБ — не предлагаем
+    const fresh = xk("misc/new.mov", 2 * 1048576, 10);
+    const neededOld = xk("assets/logo old.mov", 2 * 1048576, 500);               // старый, но нужен проекту в работе
+    xp("Live/live.prproj", [neededOld], 3);
+    xk("Live/Adobe Premiere Pro Video Previews/p.mxf", 3000, 1);
+    xk("Live/Proxies/a_proxy.mov", 3000, 3);
+    const deadFile = xk("Dead/clip.mov", 2 * 1048576, 400);                       // старый проект — его файлы можно
+    xp("Dead/dead.prproj", [deadFile], 400);
+    const appleDouble = xk("misc/._old render.mov", 4096, 30);
+    const part = xk("misc/thing.crdownload", 500, 5);
+    fs.mkdirSync(path.join(X, "empty/inner"), { recursive: true });
+    const d1 = xk("misc/dup A.mov", 6 * 1048576, 20, 9);
+    fs.copyFileSync(d1, path.join(X, "misc/sub/dup A copy.mov".replace("sub/", "")));
+    fs.mkdirSync(path.join(X, "MEDIA/FOOTAGE"), { recursive: true });
+    const inMedia = xk("MEDIA/FOOTAGE/ancient.mov", 2 * 1048576, 800);          // MEDIA тоже смотрим
+    const externalUse = xk("misc/used elsewhere.wav", 2 * 1048576, 400);          // нужен проекту на Маке
+
+    const r = await C.inspectFolder(X, { olderDays: 180, extraRefs: [externalUse] });
+    const G = (id) => r.groups.find((g) => g.id === id) || { items: [] };
+    const has = (id, p) => G(id).items.some((i) => i.path === p);
+
+    await t("старое и крупное — предлагаю, мелочь и свежее — нет", async () => {
+      assert.ok(has("old", oldBig) && has("old", inMedia));
+      assert.ok(!has("old", oldSmall) && !has("old", fresh));
+      assert.ok(!G("old").on, "старое не отмечено само");
+    });
+    await t("нужное проектам — не предлагаю (внутри папки и на Маке)", async () => {
+      assert.ok(!has("old", neededOld) && !has("old", externalUse));
+    });
+    await t("файлы, подключённые в старом проекте, и сам проект — не предлагаю", async () => {
+      assert.ok(!has("old", deadFile), "используется в своём проекте — не трогаем");
+      assert.ok(!G("old").items.some((i) => i.path.endsWith("dead.prproj")), "файл проекта не предлагаем");
+    });
+    await t("кэш — да, прокси проекта в работе — не отмечены", async () => {
+      assert.ok(G("cache").items.some((i) => i.path.includes("Video Previews")));
+      const px = G("proxies").items.find((i) => i.path.endsWith("Proxies"));
+      assert.ok(px && px.active && !G("proxies").on);
+    });
+    await t("мусор ._, недокачки, пустые папки (только верхняя)", async () => {
+      assert.ok(has("junk", appleDouble) && has("partial", part));
+      assert.deepStrictEqual(G("empty").items.map((i) => i.path), [path.join(X, "empty")]);
+    });
+    await t("дубли: убирается копия, остаётся оригинал", async () => {
+      assert.ok(has("dups", path.join(X, "misc/dup A copy.mov")) && !has("dups", d1));
+    });
+    await t("подписи возраста по-русски", async () => {
+      assert.match(G("old").label, /полгода|6 мес/);
+      assert.match(G("old").items.find((i) => i.path === inMedia).why, /^2 года/);
+    });
+  }
+
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`\n${passed} проверок прошло${process.exitCode ? ", есть ошибки" : ""}`);
 })();

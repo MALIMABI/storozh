@@ -101,12 +101,12 @@ const skipDirName = (n) => n.startsWith(".") || SKIP_SUFFIX.some((s) => n.toLowe
 /* ---------- обход файлов ---------- */
 
 // Один проход по всем папкам: файлы с размером и датой. Служебное пропускаем.
-async function collect(roots, onProgress, signal, found = { innerCaches: [] }, disks = []) {
+async function collect(roots, onProgress, signal, found = { innerCaches: [] }, disks = [], o = {}) {
   const files = [];
   const prof = S.profile();
   const packages = new Set(Object.keys(prof.projects).concat(prof.packages));
   const seen = new Set();
-  const ex = excluded();
+  const ex = o.all ? new Set() : excluded();                              // проверка папки смотрит и MEDIA
   for (const d of disks) ex.add(path.join(d, "MEDIA"));                  // уже разложенное на диске
   for (const base of roots) {
     const stack = [base];
@@ -703,6 +703,140 @@ async function planDiskTidy(disks, refs, projectRoots) {
 const TIDY_KINDS = ["FOOTAGE", "RAW", "MUSIC", "SOUND", "STEMS", "LOOPS", "MIDI", "LUTS", "PRESETS", "IMAGES", "GRAPHICS",
   "MOCKUPS", "ICONS", "REFS", "MODELS", "TEXTURES", "HDRI", "GCODE", "FONTS", "TEMP", "PLUGINS", "APPS", "OTHER"];
 
+/* ---------- проверка одной папки ---------- */
+
+// Мусор, который не нужен никогда: служебные файлы чужих систем и брошенные недокачки
+const JUNK_NAME = (n) => n.startsWith("._") || n === "Thumbs.db" || n === "ehthumbs.db" || n === ".DS_Store";
+
+// Смотрит одну папку (или целый диск) и предлагает, что убрать.
+// Группы: кэш, прокси, старые автосейвы, мусор, недокачки, дубли, распакованные архивы,
+// пустые папки, давно не менявшиеся файлы. Нужное проектам (внутри папки и найденным
+// при общем осмотре — extraRefs) не предлагаем; файлы проектов в работе — тоже.
+async function inspectFolder(dir, { olderDays = 180, minOldMB = 1, extraRefs = [], onProgress = () => {}, signal } = {}) {
+  const now = Date.now();
+  const opts = { ...DEFAULTS };
+  onProgress("Собираю список файлов…");
+  const files = await collect([dir], onProgress, signal, { innerCaches: [] }, [], { all: true });
+
+  onProgress("Ищу проекты…");
+  const found = findProjects(files, [dir]);
+  const projects = [];
+  for (const [root, meta] of found) {
+    const p = await analyzeProject(root, meta.loose, opts);
+    p.loose = meta.loose; p.projectFiles = meta.files;
+    projects.push(p);
+  }
+  onProgress("Читаю, какие файлы используются в проектах…");
+  const refs = await projectRefs(projects.flatMap((p) => p.projectFiles), onProgress, [dir]);
+  for (const r of extraRefs) if (!refs.paths.has(r)) refs.paths.set(r, new Set());
+  const extraNames = new Set(extraRefs.map((r) => path.basename(r).toLowerCase()));
+  const used = (p) => refs.paths.has(p) || refs.names.has(path.basename(p).toLowerCase()) || extraNames.has(path.basename(p).toLowerCase());
+  const real = projects.filter((p) => !p.loose);
+  const projOf = (f) => real.find((p) => under(f, p.path));
+  const projFiles = new Set(projects.flatMap((p) => p.projectFiles));
+
+  // кэш, прокси, автосейвы — из проектов; если проектов нет, ищем такие папки по всему дереву
+  onProgress("Ищу кэш и автосейвы…");
+  const loose = await analyzeProject(dir, false, opts);
+  const inProj = new Set(real.flatMap((p) => [...p.cachePaths, ...p.proxyPaths]));
+  const cacheItems = loose.cachePaths.map((p) => ({ path: p, why: inProj.has(p) || projOf(p) ? `кэш проекта «${(projOf(p) || {}).name || path.basename(dir)}»` : "кэш монтажки" }));
+  const proxyItems = loose.proxyPaths.map((p) => {
+    const pr = projOf(p);
+    return { path: p, why: pr ? `проект «${pr.name}» — ${STATUS_RU[pr.status]}` : "прокси" , active: pr && pr.status === "active" };
+  });
+  const autoItems = loose.oldAutosaves.map((a) => ({ path: a.path, size: a.size, why: `${Math.floor((now - a.mtime) / DAY)} дн.` }));
+
+  // мусор и недокачки: обходим отдельно — collect пропускает файлы с точкой
+  onProgress("Ищу мусор и пустые папки…");
+  const junk = [], partial = [], empty = [];
+  const walkAll = async (d) => {
+    let entries;
+    try { entries = await fsp.readdir(d, { withFileTypes: true }); } catch { return false; }
+    let kept = 0;
+    for (const e of entries) {
+      const full = path.join(d, e.name);
+      if (e.isSymbolicLink()) { kept++; continue; }
+      if (e.isDirectory()) {
+        if (skipDirName(e.name) || DISK_SKIP.has(e.name) || CACHE_DIRS.has(e.name) || PROXY_DIRS.has(e.name) || AUTOSAVE_DIRS.has(e.name)) { kept++; continue; }
+        if (await walkAll(full)) kept++;
+        else empty.push({ path: full, why: "пустая папка" });
+        continue;
+      }
+      if (e.name === ".DS_Store") continue;                 // Finder создаст заново — пустоту папки не меняет
+      let st;
+      try { st = await fsp.stat(full); } catch { kept++; continue; }
+      if (JUNK_NAME(e.name)) { junk.push({ path: full, size: st.size, why: e.name.startsWith("._") ? "служебная копия macOS на чужом диске" : "служебный файл Windows" }); continue; }
+      if (S.isPartial(e.name) && now - st.mtimeMs > DAY) { partial.push({ path: full, size: st.size, why: "недокачанный файл" }); continue; }
+      kept++;
+    }
+    return kept > 0;
+  };
+  await walkAll(dir);
+  // вложенные пустые папки: оставляем только верхние
+  const emptyTop = empty.filter((e) => !empty.some((o) => o !== e && under(e.path, o.path)));
+
+  // распакованные архивы: рядом лежит папка с тем же именем
+  const unpacked = files.filter((f) => /\.(zip|rar|7z)$/i.test(f.path) && !used(f.path)
+    && fs.existsSync(f.path.replace(/\.(zip|rar|7z)$/i, ""))).map((f) => ({ path: f.path, size: f.size, why: "рядом уже распакованная папка" }));
+
+  // дубли: оставляем копию из проекта или с самым коротким путём
+  onProgress("Ищу дубликаты…");
+  const dupItems = [];
+  for (const g of await findDuplicates(files, opts.minDupMB * MB, onProgress)) {
+    const refd = g.paths.filter((p) => refs.paths.has(p));
+    if (refd.length >= 2) continue;
+    if (!refd.length && g.paths.some(used)) continue;
+    const keep = refd[0] || [...g.paths].sort((a, b) => (projOf(a) ? 0 : 1) - (projOf(b) ? 0 : 1) || a.length - b.length || a.localeCompare(b))[0];
+    for (const x of g.paths) if (x !== keep && !refs.paths.has(x)) dupItems.push({ path: x, size: g.size, keep, why: `копия ${path.relative(dir, keep)}` });
+  }
+  const taken = new Set([...unpacked, ...dupItems, ...partial, ...junk].map((i) => i.path));
+
+  // давно не менялись: не нужны проектам, не файлы проектов, не в проекте, который в работе или остывает
+  onProgress("Ищу старые файлы…");
+  const edge = now - olderDays * DAY;
+  const old = [];
+  for (const f of files) {
+    if (f.pkg || f.size < minOldMB * MB || f.mtime > edge || taken.has(f.path) || projFiles.has(f.path) || used(f.path)) continue;
+    if (S.isProjectExt(path.extname(f.path).toLowerCase())) continue;
+    const pr = projOf(f.path);
+    if (pr && pr.status !== "archive") continue;
+    const age = Math.floor((now - f.mtime) / DAY);
+    old.push({ path: f.path, size: f.size, why: `${ageText(age)} без изменений${pr ? ` · старый проект «${pr.name}»` : ""}` });
+  }
+  old.sort((a, b) => b.size - a.size);
+
+  const withSize = async (list) => { for (const i of list) if (i.size == null) i.size = await S.sizeOf(i.path).catch(() => 0); return list; };
+  const groups = [
+    { id: "cache", label: "Кэш превью и пики", hint: "Монтажка пересоберёт сама", on: true, items: await withSize(cacheItems) },
+    { id: "autosaves", label: "Старые автосейвы", hint: "Последние 5 и всё за 2 недели остаются", on: true, items: autoItems },
+    { id: "junk", label: "Служебный мусор", hint: "Файлы ._, Thumbs.db — системы создают их сами", on: true, items: junk },
+    { id: "partial", label: "Недокачанные файлы", hint: "Брошенные загрузки старше суток", on: true, items: partial },
+    { id: "dups", label: "Дубликаты", hint: "Остаётся копия из проекта или с самым коротким путём; перед удалением сверяю побайтово", on: true, items: dupItems },
+    { id: "unpacked", label: "Распакованные архивы", hint: "Рядом лежит распакованная папка", on: true, items: unpacked },
+    { id: "empty", label: "Пустые папки", hint: "Внутри ничего нет", on: true, items: emptyTop.map((e) => ({ ...e, size: 0 })) },
+    { id: "proxies", label: "Прокси", hint: "Пересоздаются, но это долго — у проектов в работе не отмечаю", on: false, items: await withSize(proxyItems) },
+    { id: "old", label: `Не менялись больше ${olderText(olderDays)}`, hint: "Не используются в проектах — проверь глазами перед удалением", on: false, items: old },
+  ].filter((g) => g.items.length).map((g) => ({ ...g, size: g.items.reduce((s, i) => s + (i.size || 0), 0) }));
+
+  return { at: now, dir, olderDays, groups, total: groups.reduce((s, g) => s + g.size, 0),
+    projects: real.map((p) => ({ path: p.path, name: p.name, status: p.status })) };
+}
+const STATUS_RU = { active: "в работе", cooling: "остывает", archive: "давно не трогался" };
+// «2 года», «5 лет», «7 мес.», «40 дн.»
+function ageText(d) {
+  if (d >= 365) {
+    const y = Math.floor(d / 365), m = y % 10, mm = y % 100;
+    return `${y} ${m === 1 && mm !== 11 ? "год" : m >= 2 && m <= 4 && (mm < 12 || mm > 14) ? "года" : "лет"}`;
+  }
+  if (d >= 60) return `${Math.floor(d / 30)} мес.`;
+  return `${d} дн.`;
+}
+// «больше года», «больше 2 лет», «больше 6 мес.»
+function olderText(d) {
+  if (d >= 365) { const y = Math.floor(d / 365); return y === 1 ? "года" : `${y} лет`; }
+  return ageText(d);
+}
+
 /* ---------- временное ---------- */
 
 // Временные файлы: всё в MEDIA/TEMP и скриншоты/записи экрана, забытые на Рабочем столе и в Загрузках.
@@ -868,5 +1002,5 @@ function human(n) {
 
 module.exports = {
   scan, collect, findProjects, analyzeProject, projectRefs, findDuplicates, sameContent, planTidy,
-  archiveProject, globalCaches, defaultRoots, listDisks, diskRoots, planDiskTidy, human, DEFAULTS, catalogRoots, readProjectText, staleInstallers, tempFiles, expiredTemp,
+  archiveProject, globalCaches, defaultRoots, listDisks, diskRoots, planDiskTidy, inspectFolder, human, DEFAULTS, catalogRoots, readProjectText, staleInstallers, tempFiles, expiredTemp,
 };
