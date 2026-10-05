@@ -340,7 +340,7 @@ async function t(name, fn) {
     const w = wins.find((x) => x.opts.title === "Bin — Уборка");
     assert.ok(w, "окно Уборки не открылось");
     assert.strictEqual(w.opts.useContentSize, true);
-    if (process.env.FAKE_MAC) assert.ok(!w.menuRemoved);
+    if (process.env.FAKE_MAC || process.platform === "darwin") assert.ok(!w.menuRemoved);
     else {
       assert.ok(w.menuRemoved, "строка меню осталась");
       assert.ok(w.css.some((c) => c.includes("padding-top")), "отступ сверху не убран");
